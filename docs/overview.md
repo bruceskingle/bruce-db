@@ -44,30 +44,37 @@ bruce-db is intended to be implemented in a number of contexts including:
 
 ## 3. Security Architecture
 
-bruce-db assumes that every computational assumption on which cryptography
-rests may have been invalidated: that a hash may be inverted or made to collide, a cipher broken and a signature forged, by
-computation alone. Nothing in bruce-db depends on such an assumption. Furthermore, in order to avoid a situation where
-we fool ourselves into believing that the system is secure because of the use of cryptographic technology we will exclude
-the use of any such technology at all. There will, therefore, be no additional layer of encryption "for good measure" or
-as an additional layer of security.
+bruce-db provides security at two levels, and a Domain chooses which to rely on.
 
-Identifiers are allocated, never derived by
-hashing, so that no identifier is a function of a secret.
+**Public Key** security is the familiar kind: a Record is signed by its author and MAY be encrypted for the members of
+its Security Context, and it stays signed and encrypted wherever it is stored, inside its own Domain as much as
+anywhere else. It rests on the computational assumptions of modern cryptography, that a cipher cannot be broken nor a
+signature forged by computation alone.
 
-Privacy relies on a secure Perimeter, which ensures that Records are only provided to authorized actors, or on Sharding, which splits a record among several actors, none of which is trusted with the entire Record. Traditional segregation of duties principles are
-then applied to limit the risk to collusion of multiple actors. The number of actors needed to collude can be chosen to limit
-the risk to an acceptable level.
+**Shared Secret** security is an additional layer, placed on the hops a Record makes which nobody is trusted with: the
+transfer between two Domains, and storage with a cloud provider. Authenticity comes from Wegman-Carter message
+authentication under key material the two parties share in advance, and privacy from Sharding, which splits a Record
+among several routes or providers so that fewer than a chosen number of them, in collusion, learn nothing of it. Its
+guarantees hold against unlimited computation, because they rest on no computational assumption. The layer is put on by
+a Trusted Node as a Record leaves and taken off by a Trusted Node as it arrives; inside the receiving Domain the Record
+is as it would have been had it never crossed. The key material must be exchanged between the parties out of band, or
+by sharded messages.
 
-Authenticity relies on Wegman–Carter MACs which require a shared store of key material. This must be exchanged between relying parties
-either out of band, or my sharded messages.
+Nothing in the structure of bruce-db depends on cryptography. Identifiers are allocated, never derived by hashing, so
+that no identifier is a function of a secret or of content, and the database stays consistent whatever becomes of any
+cipher. Every Domain has a Perimeter, formed by its Trusted Nodes, through which every Record enters once and is
+notarised; a Record which passes through several Domains carries a chain of Notarisations, one from each Perimeter it
+crossed.
 
-Access control is managed via `Security Contexts` (`SC`), each of which represents a unit of sharing. Users are granted access to data by making them a member of the `SC` containing that data. Every `Record` is contained within exactly one `SC` and any
-user who is a member of an `SC` has whatever level of access their membership provides to all data within that `SC`.
+Access control is managed via `Security Contexts` (`SC`), each of which represents a unit of sharing. Users are granted
+access to data by making them a member of the `SC` containing that data. Every `Record` is contained within exactly one
+`SC` and any user who is a member of an `SC` has whatever level of access their membership provides to all data within
+that `SC`.
 
 ## 4. ID allocation and bruce-id
 
 Central to this approach is a mechanism to allocate globally unique IDs in a highly distributed asynchronous way. The ID system
-is defined by bruce-id which defines a 128 bit primary ID address space, with optional suffixes for timestamps to identify time
+is defined by bruce-id which defines a 130 bit primary ID address space, with optional suffixes for timestamps to identify time
 series type data. The allocation of these addresses is managed by delegation of ID blocks (in a similar way to the allocation of IPv6
 addresses). The mechanisms for allocating and distributing these allocations is a central part of the overall design of bruce-db.
 

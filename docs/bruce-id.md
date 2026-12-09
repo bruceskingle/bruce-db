@@ -50,10 +50,13 @@ its ID, a checksum or an authenticator is kept alongside it; that is outside thi
 
 - **Bruce ID**, or **ID**: any identifier of this specification.
 - **Base ID**: the 130-bit value which identifies an entity, written as 26 characters, without a timestamp.
-- **Type**: the kind of an ID, which determines which fields it has. The initial Types are 0 to 7 (Section 4.2).
+- **Type**: the kind of an ID, which determines which fields it has. The initial Types are 0 to 8 (Section 4.2).
 - **Type header**: the first one or more characters of an ID, which encode its Type.
-- **Field**: one fixed-width part of an ID: the Base ID, the Suffix, the seconds, the nanoseconds, or a digest.
+- **Field**: one fixed-width part of an ID: the Base ID, the Suffix, the seconds, the nanoseconds, a digest, or the
+  second Base ID of a Compound ID.
 - **Suffix**: a second 130-bit Field, following the Base ID in a Type 1 ID, which the holder of the Base ID allocates.
+- **Compound ID**: a Type 8 ID, two Base IDs, naming a thing which is identified by the pair, such as a membership by
+  the group and the member (Section 4.2).
 - **Alphabet**: the 32 characters in which an ID is written (Section 3.1).
 - **Canonical form**: the fixed-width text of an ID in the Alphabet, from which the Short form is defined (Section
   3.2).
@@ -62,9 +65,10 @@ its ID, a checksum or an authenticator is kept alongside it; that is outside thi
 - **Short form**: a Type 0 ID's Canonical form with its leading zeros removed and a hyphen before every third
   character from the right.
 - **Class**: of a Base ID, the number of characters in its Short form, its leading zeros removed: a Class _N_ ID has
-  _N_ significant characters, from Class 0, the Null ID alone, to Class 26. Classes 1 to 6 are reserved for
-  assignment by this specification, and the Class 7 range `1-XXX-XXX` for its own entities (Section 6.3).
-- **Exclusion list**: the groups of characters which no ID of Class 7 or less may contain (Section 6.3).
+  _N_ significant characters, from Class 0, the Null ID alone, to Class 26. Classes 1 to 9 are reserved for personal
+  IDs, assigned by this specification, and the Class 10 range `1-XXX-XXX-XXX` for its own entities (Section 6.3).
+- **Personal ID**: an ID of Class 1 to 9, reserved for a number for every person, written only with the 28 characters
+  which spell no word, the alphabet without `A`, `0`, `1` and `3` (Section 6.3).
 - **Write**: to produce the text of an ID in one of its forms. **Parse**: to read text in any form back to the ID.
 - **Prefix**: the first _k_ characters of a Base ID in canonical form, which are exactly its top 5*k* bits.
 - **Block**: the set of Base IDs which share a Prefix; its size is written /5*k* for _k_ characters (Section 6.1).
@@ -251,6 +255,7 @@ after that of a lower one.
 | 5, a SHA-512 digest              | `5`, `I5` | Digest of 512 bits            | 104       | 88     |
 | 6, a SHA3-256 digest             | `6`, `I6` | Digest of 256 bits            | 53        | 45     |
 | 7, a SHA3-512 digest             | `7`, `I7` | Digest of 512 bits            | 104       | 88     |
+| 8, a compound of two Base IDs    | `8`, `I8` | first Base ID, second Base ID | 53        | 46     |
 
 The lengths are in characters, the header included.
 
@@ -265,12 +270,21 @@ is no Base ID. Each Type is one function with one output size, so that each has 
 another Type. A Hash ID's uniqueness rests on the function's collision resistance alone, so it is used only to name
 content (Section 1.3).
 
+A Type 8 ID is a **Compound ID**: two Base IDs, the first followed by the second, naming a thing which is identified by
+the pair of entities and has no identity apart from them, such as a membership by the group and the member, or an
+agreement between two parties by the two. Anyone who knows the two entities constructs the same ID without
+coordination, as with a timestamped ID, and reads the two back from it, as a hash would not allow. The order of the two
+Base IDs is part of the value: the pair (A, B) and the pair (B, A) are different IDs, so a relation and its reverse,
+or each party's record of one agreement, have IDs of their own. A Compound ID needs no Allocation beyond that of its two
+Base IDs, and a reader checks it by checking them (Section 9). It is a distinct Type rather than a Type 1 whose Suffix
+is the second Base ID so that it can never coincide with an ID a holder allocated under the first.
+
 Two IDs of different Types are distinct values, however alike their internal structure may appear. A Type 2 ID and a
 Type 3 ID with the same Base ID and seconds, the Type 3 ID having zero nanoseconds, are NOT the same value.
 
 For this reason, any entity issuing timestamped IDs SHOULD issue all IDs in the same Type.
 
-Every Type not in the table, 8 to 15 and every extended Type from 16 up, is reserved. A new Type is added only by a
+Every Type not in the table, 9 to 15 and every extended Type from 16 up, is reserved. A new Type is added only by a
 change to this specification (Section 11).
 
 ### 4.3. Field encoding
@@ -297,9 +311,10 @@ bits, and a Block is a plain string Prefix of the Base ID Field. The nanoseconds
 
 For binary storage, one byte for each character of the Type header holding its value from 0 to 31, then the Base ID as
 17 bytes with the top six bits zero, the Suffix as 17 bytes likewise, the seconds as 8 bytes and the nanoseconds as 4
-bytes with the top two bits zero, all most significant byte first: 18, 35, 26 and 30 bytes for Types 0, 1, 2 and 3. A
-Hash ID is its header byte followed by the digest as the function gives it: 33 bytes for Types 4 and 6, and 65 for Types
-5 and 7. Binary IDs sort in the same order as canonical text.
+bytes with the top two bits zero, all most significant byte first: 18, 35, 26 and 30 bytes for Types 0, 1, 2 and 3, and
+35 for Type 8, whose second Base ID is written as the first is. A Hash ID is its header byte followed by the digest as
+the function gives it: 33 bytes for Types 4 and 6, and 65 for Types 5 and 7. Binary IDs sort in the same order as
+canonical text.
 
 ## 5. Timestamps
 
@@ -368,7 +383,7 @@ Z MXZ23N2C ...................
 - **Merging.** Two private spaces combine without renumbering. Comparing the two 9-character Prefixes is the only check
   needed.
 - **Optional notice.** A Deployment which expects to interoperate MAY list its Prefix in the global Registry with the
-  status `private-notice`. That grants nothing; it lets continuous integration catch the rare clash early.
+  status `PRIVATE_NOTICE`. That grants nothing; it lets continuous integration catch the rare clash early.
 - **Private IDs stay private.** They are never renumbered into global space. An object which later needs a global
   identity is given a Global ID as well, and the application records the mapping.
 
@@ -379,37 +394,47 @@ private.
 
 The **Class** of a Base ID is the number of characters in its Short form once the leading zeros are removed: a Class _N_
 ID has _N_ significant characters and a value from 32^(_N_ − 1) to 32^_N_ − 1. The Null ID alone is Class 0, and a Class
-7 ID is written `1-000-000` to `Z-ZZZ-ZZZ`. Every ID of Class 25 or less lies in the reserved `0` range of Section 6.4,
-since its first Canonical character after the Type header is `0`.
+10 ID is written `1-000-000-000` to `Z-ZZZ-ZZZ-ZZZ`. Every ID of Class 25 or less lies in the reserved `0` range of
+Section 6.4, since its first Canonical character after the Type header is `0`.
 
-An ID of **Class 1 to 6**, the values 1 to 32^6 − 1, about a thousand million of them, is one people will remember, type
-and say. These IDs are reserved for assignment by this specification, as IANA assigns special-purpose addresses, and a
-Node MUST NOT issue one.
+An ID of **Class 1 to 9**, the values 1 to 32^9 − 1, is one people will remember, type and say: nine characters at most,
+written `ZZZ-ZZZ-ZZZ`. These IDs are reserved for assignment by this specification, as IANA assigns special-purpose
+addresses, and a Node MUST NOT issue one. They are kept for **Personal IDs**, a number for every person, to be assigned
+by whatever authorities come to do it under a process this specification does not yet define. The space is sized for
+everyone who has ever lived and everyone who will be born in the next hundred years. The Population Reference Bureau
+estimates that about 117 billion people (1.17 × 10^11) had been born by 2022; the United Nations' World Population
+Prospects 2024 puts the living at 8.2 billion and projects a peak near 10.3 billion in the mid-2080s, with births
+running at roughly 130 million a year, so a century adds some 13 billion more: about 130 billion IDs in all, 1.3 ×
+10^11. Class 9 holds 32^9, about 3.5 × 10^13, 270 times that, and 28^9, about 1.1 × 10^13, 81 times, once the
+28-character rule below is applied. Class 8, 32^8 or 1.1 × 10^12, would hold them eight times over, and Class 7, 32^7 or
+3.4 × 10^10, would not hold even those who have already lived. The surplus pays for structure, such as a leading
+character for the issuing authority, which leaves each of 28 authorities 28^8 IDs, about 3.8 × 10^11, three times
+everyone who has ever lived.
 
-The **Class 7 range `1-000-000` to `1-ZZZ-ZZZ`**, the /100 Block whose Prefix is nineteen `0`s then `1`, 2^30 IDs, is
-assigned to the entities of this specification itself, laid out as follows: `1-000-000` to `1-000-0ZZ` for the Registry
-Domain (Section 7.1), which is `1-000-000`, its first Owner, `1-000-001`, and its machinery, Security Contexts,
-Sequences, Node and Keys, issued in order; `1-001-000` to `1-001-ZZZ` for the Policies bruce-db publishes
-([domains.md](domains.md) Section 5), the first being `1-001-000`; and the rest of the range unassigned until this
-specification assigns it. The Registry's Node issues from the range as Section 8 describes, so that the Registry spends
-no Global Block on itself and its IDs are short.
+The **Class 10 range `1-000-000-000` to `1-ZZZ-ZZZ-ZZZ`**, the /85 Block whose Prefix is sixteen `0`s then `1`, 2^45
+IDs, is assigned to the entities of this specification itself, laid out as follows: `1-000-000-000` to `1-000-000-0ZZ`
+for the Registry Domain (Section 7.1), which is `1-000-000-000`, its first Owner, `1-000-000-001`, and its machinery,
+Security Contexts, Sequences, Node and Keys, issued in order; `1-000-001-000` to `1-000-001-ZZZ` for the Policies
+bruce-db publishes ([domains.md](domains.md) Section 5), the first being `1-000-001-000`; and the rest of the range
+unassigned until this specification assigns it. The Registry's Node issues from the range as Section 8 describes, so
+that the Registry spends no Global Block on itself and its IDs are short.
 
 The **Test Block**, the Class 10 range `Z-000-000-000` to `Z-ZZZ-ZZZ-ZZZ`, the /85 Block whose Prefix is sixteen `0`s
 then `Z`, 2^45 IDs, is for documentation, tests and examples, as IPv6 uses `2001:db8::/32`. An ID in it is never valid
 in production, so an example can never be mistaken for a real ID, and a test can issue from it freely. Section 6.4 lists
 these assignments in order.
 
-Because an ID of Class 7 or less is read by people, two rules keep it from spelling what it should not:
+Because an ID of Class 9 or less, or of this specification's Class 10 range, is read by people, two rules keep it from
+spelling what it should not:
 
 - A Short form is always written with its hyphens (Section 3.2), so that no group of more than three characters is read
   as a word.
-- Before the first ID of Class 1 to 6 is assigned, an Exclusion list MUST be chosen: the groups of one to three
-  characters which no ID of Class 7 or less may contain. A candidate is checked by writing its Short form, reading `0`
-  as `O`, `1` as `I` and `3` as `E` in each group, and matching every group against the list; a candidate with a listed
-  group is not assigned, and the Registry's Node skips it. The list covers the vulgar and offensive words and
-  initialisms of the major languages, and the numbers with such a meaning; it is kept with the Registry, and a group
-  once listed stays listed. An issuer of Global or Private IDs MAY apply the same list to the groups of the IDs it
-  issues, at a cost of well under one percent of its Block.
+- A Personal ID is written only with the 28 characters `2456789BCDFGHJKLMNPQRSTVWXYZ`: the alphabet without its one
+  vowel, `A`, and without the three digits read as vowels, `0` as O, `1` as I and `3` as E, so that no group of a
+  Personal ID spells a pronounceable word in any language written in the Latin alphabet. The rule is on what the
+  authorities issue, not on the form of an ID: a Personal ID with an excluded character is never assigned, and a Node
+  checking an ID does not test for it. It costs a quarter of the space, 28^9 of 32^9 IDs, which Section 6.3 shows is
+  still 81 times the need.
 
 ### 6.4. Layout
 
@@ -432,24 +457,25 @@ from the two ends: the lowest Prefix, under `1`, for the things of this specific
 | Class     | Short form                         | Block                        | Purpose                                                |
 | --------- | ---------------------------------- | ---------------------------- | ------------------------------------------------------ |
 | 0         | `0`                                | a single ID                  | The Null ID, a sentinel                                |
-| 1 to 6    | `1` to `ZZZ-ZZZ`                   | the values 1 to 32^6 − 1     | Reserved for this specification                        |
-| 7         | `1-000-000` to `1-ZZZ-ZZZ`         | /100, nineteen `0`s then `1` | The entities of this specification, laid out below     |
-| 7         | `1-000-000` to `1-000-0ZZ`         | /120                         | The Registry Domain, its first Owner and its machinery |
-| 7         | `1-001-000` to `1-001-ZZZ`         | /115                         | The Policies bruce-db publishes                        |
+| 1 to 9    | `1` to `ZZZ-ZZZ-ZZZ`               | the values 1 to 32^9 − 1     | Reserved: personal IDs, one for every person           |
+| 10        | `1-000-000-000` to `1-ZZZ-ZZZ-ZZZ` | /85, sixteen `0`s then `1`   | The entities of this specification, laid out below     |
+| 10        | `1-000-000-000` to `1-000-000-0ZZ` | /120                         | The Registry Domain, its first Owner and its machinery |
+| 10        | `1-000-001-000` to `1-000-001-ZZZ` | /115                         | The Policies bruce-db publishes                        |
 | 10        | `Z-000-000-000` to `Z-ZZZ-ZZZ-ZZZ` | /85, sixteen `0`s then `Z`   | The Test Block: documentation and tests                |
 | any other |                                    |                              | Reserved and unassigned                                |
 
 The range under `Y` corresponds to IPv6's `fc00::/8`. An ID in an unassigned or reserved range is invalid, except where
-the range's purpose allows it: the Null ID as a sentinel, the Test Block in tests, and an ID of Class 7 or less once
-this specification has assigned it.
+the range's purpose allows it: the Null ID as a sentinel, the Test Block in tests, and an ID of Class 9 or less, or of
+the Class 10 range under `1`, once this specification has assigned it.
 
 ## 7. The Registry
 
 ### 7.1. The Registry Domain
 
 The Registry is a bruce-db Domain, founded like any other, which allocates the Global range (Section 6.4). Its own
-entities have IDs in the Class 7 range laid out in Section 6.3: the Domain is `1-000-000`, its first Owner `1-000-001`,
-and its Security Contexts, Sequences, Node and Keys follow, so that the Registry spends no Global Block on itself. Its
+entities have IDs in the Class 10 range laid out in Section 6.3: the Domain is `1-000-000-000`, its first Owner
+`1-000-000-001`, and its Security Contexts, Sequences, Node and Keys follow, so that the Registry spends no Global Block
+on itself. Its
 records are the System Entities bruce-db already has, so that a Registry Node can serve them, anyone can replicate them,
 and the first way of operating it, a git repository (Section 7.5), is a change of hosting away from a Node of its own.
 It has two Security Contexts:
@@ -470,10 +496,11 @@ Registry reaches it through the address in the Contacts SC. Its records are:
 - **A request** asks for a new Block, a widening, a Sub-allocation, a retirement, a transfer or a change of address,
   made as Section 7.5 describes; it is not a record until it is decided. **A decision** is the Allocation Version
   itself, or a record rejecting the request with the reason, written by the Principal who decided.
-- **The Policies** bruce-db publishes for every Domain, with IDs in `1-001-000` to `1-001-ZZZ` (domains.md Section 5).
-  The first, `1-001-000`, is Discretion, "at the discretion of the Domain's Owners", and the Registry's own Binding of
-  it names its first Owner as the one who decides Allocations, so that `issuedBy` is `1-000-001` until a process takes
-  over; then the Binding names the process's System Principal, and the Allocation record does not change.
+- **The Policies** bruce-db publishes for every Domain, with IDs in `1-000-001-000` to `1-000-001-ZZZ` (domains.md
+  Section 5). The first, `1-000-001-000`, is Discretion, "at the discretion of the Domain's Owners", and the Registry's
+  own Binding of it names its first Owner as the one who decides Allocations, so that `issuedBy` is `1-000-000-001`
+  until a process takes over; then the Binding names the process's System Principal, and the Allocation record does not
+  change.
 
 An Allocation's payload:
 
@@ -482,10 +509,10 @@ An Allocation's payload:
   "blockPrefix": "1J700000000000000000000",
   "reservation": "1J700000000000000000",
   "name": "Alice's household",
-  "status": "allocated",
+  "status": "ALLOCATED",
   "allocated": "2026-12-05",
-  "issuedBy": "1-000-001",
-  "policy": "1-001-000"
+  "issuedBy": "1-000-000-001",
+  "policy": "1-000-001-000"
 }
 ```
 
@@ -497,15 +524,15 @@ Type 0 IDs in these documents' examples are written in the Short form, for readi
 | `blockPrefix` | yes        | The Canonical characters of the Block, 1 to 26 of them                                   |
 | `reservation` | yes        | The Prefix of the Reservation the Block may widen within; equal to `blockPrefix` if none |
 | `name`        | no         | A display name for the Block's Holder                                                    |
-| `status`      | yes        | `allocated`, `reserved`, `retired` or `private-notice`, see below                        |
+| `status`      | yes        | `ALLOCATED`, `RESERVED`, `RETIRED` or `PRIVATE_NOTICE`, see below                        |
 | `allocated`   | yes        | The date of the Allocation, as `YYYY-MM-DD`                                              |
 | `retired`     | if retired | The date it stopped issuing                                                              |
 | `issuedBy`    | yes        | The Principal whose decision this Version records                                        |
-| `policy`      | yes        | The Policy under which it was decided, one of `1-001-000` to `1-001-ZZZ`                 |
+| `policy`      | yes        | The Policy under which it was decided, one of `1-000-001-000` to `1-000-001-ZZZ`                 |
 | `note`        | no         | Free text                                                                                |
 
-A `reserved` Block is held for a Holder which is not yet issuing from it; a `retired` Block issues no new IDs; a
-`private-notice` entry is a Deployment's notice of its private Prefix (Section 6.2), with no Reservation.
+A `RESERVED` Block is held for a Holder which is not yet issuing from it; a `RETIRED` Block issues no new IDs; a
+`PRIVATE_NOTICE` entry is a Deployment's notice of its private Prefix (Section 6.2), with no Reservation.
 
 A Block's contact is an email address because that is all the Registry needs: a way to reach the Holder, and a way to
 prove, when a request is made, that the requester is the Holder. Anyone with an address can hold a Block. An
@@ -536,16 +563,16 @@ The Registry's Trusted Node MUST refuse, and a Replica's CI MUST report, any sta
 
 1. A `blockPrefix` uses a character outside the Alphabet or is not 1 to 26 characters long, or a `reservation` is not a
    Prefix of its `blockPrefix` or equal to it.
-2. An `allocated`, `reserved` or `retired` Block does not start with `1` to `G`, or a `private-notice` entry is not
+2. An `ALLOCATED`, `RESERVED` or `RETIRED` Block does not start with `1` to `G`, or a `PRIVATE_NOTICE` entry is not
    exactly 9 characters starting with `Z`. Nothing starts with `0` or `H` to `Y`.
 3. Two current Allocations have the same `blockPrefix`, or a Block lies within another Holder's Reservation. Two Blocks
    are either nested or disjoint, so these are the only clashes possible.
-4. **Nesting is not delegation.** If one Block's Prefix extends another's, the closest enclosing Block is `allocated`
+4. **Nesting is not delegation.** If one Block's Prefix extends another's, the closest enclosing Block is `ALLOCATED`
    and the inner one was sub-allocated by that Block's Holder; otherwise the nesting is invalid. Nothing is nested under
-   a `reserved` or `retired` Block.
+   a `RESERVED` or `RETIRED` Block.
 5. **History is not append-only.** No Version is removed; `blockPrefix` changes only by shortening within the same
    `reservation`; `allocated` never changes; the contact changes only as Section 7.4 allows; and `status` goes only from
-   `reserved` to `allocated` or from `allocated` to `retired`. A retired Block is never reallocated, because the IDs
+   `RESERVED` to `ALLOCATED` or from `ALLOCATED` to `RETIRED`. A retired Block is never reallocated, because the IDs
    issued from it remain valid indefinitely.
 6. An `issuedBy` is not a Principal whom the Registry's Binding of the Version's `policy` allows to decide, a `policy`
    is not one of the Registry's Policies, or a record is not in canonical form.
@@ -615,8 +642,9 @@ or a restore from backup. Within a Domain, a Node holds a sub-Block of the Domai
   unique under the Node's Base ID without any further mark and sort in write order within a generation.
 - **Timestamped IDs** need no Allocation. The issuer applies the uniqueness rule of Section 5.2 to the Base ID it
   stamps. A sensor's Base ID typically comes from the Block of the Node which registered the sensor.
-- A Node MUST NOT issue the Null ID, an ID of Class 1 to 6, an ID of the Class 7 range unless it is the Registry's Node,
-  an ID in the Test Block outside tests, or an ID from a `reserved` or `retired` Block, nor from a Block or sub-Block
+- A Node MUST NOT issue the Null ID, an ID of Class 1 to 9, an ID of the Class 10 range under `1` unless it is the
+  Registry's Node,
+  an ID in the Test Block outside tests, or an ID from a `RESERVED` or `RETIRED` Block, nor from a Block or sub-Block
   before the record granting it has been admitted to its Domain.
 
 ## 9. Validation
@@ -629,8 +657,9 @@ in two stages, so that the first can be done anywhere with no data.
 1. Parse the string (Section 3.4), which rejects every malformed ID in any form.
 2. For a Hash ID, stop: it is well-formed, and only the content it names can show more (Section 9.3). Otherwise
    classify the range by the Base ID's first character and, in the `0` range, its Class: null, test, global, unassigned,
-   reserved private or private. Reject the unassigned and reserved ranges; reject the Null ID, the Test Block outside
-   tests, and an ID of Class 7 or less which this specification has not assigned.
+   reserved private or private; for a Compound ID, classify each of its two Base IDs, and reject the ID if either is
+   rejected. Reject the unassigned and reserved ranges; reject the Null ID, the Test Block outside
+   tests, and an ID of Class 9 or less, or of the Class 10 range under `1`, which this specification has not assigned.
 3. Write the form the context keeps (Section 3.3). That is the value to store and compare.
 
 ### 9.2. Stage 2: ownership
@@ -639,7 +668,7 @@ in two stages, so that the first can be done anywhere with no data.
 2. For a Global ID, find the longest Registry Prefix which is a Prefix of the Base ID. At most 26 set lookups are
    needed, from the full Base ID down to its first character. If there is none, the ID is in global space but was never
    allocated, and is invalid; otherwise return the matching Allocation: Holder, Block, status and the Registry version
-   used. An ID from a `retired` Block is valid, having been issued before retirement. A `reserved` Block should have
+   used. An ID from a `RETIRED` Block is valid, having been issued before retirement. A `RESERVED` Block should have
    issued no IDs, which the validator reports.
 3. For a Private ID, the Registry says nothing. A Node checks it against the Prefixes its own Domain and its peer
    Domains have declared to it, and reports "private, prefix `ZXXXXXXXX`" for one it does not know.
@@ -666,7 +695,9 @@ in place of the hash it used before. Each bruce-db Domain holds a Block, Global 
 Nodes, which issue IDs from their sub-Blocks as Section 8 describes. Which Type each kind of Entity uses, and which
 Entities are named by Timestamped IDs, for example a meter's reading at a half hour, are stated in the documents which
 define those Entities. An Entity is never named by a Hash ID (Section 1.3). An allocated ID carries nothing of what it
-identifies, so bruce-db keeps whatever checksum or authenticator a record needs beside the ID, never within it.
+identifies, so bruce-db keeps whatever checksum or authenticator a record needs beside the ID, never within it. A thing
+which is identified by two Entities, such as a Membership by its Security Context and its member, is named by the
+Compound ID of the two (records.md Section 2.2), so that every Node constructs the same name for it.
 
 A bruce-db Node accepts a record from another Domain only if three checks pass: the writer is authenticated; the
 record's Security Context allows the writer to write it; and, for a new record, the Base ID of its Absolute ID lies in
@@ -686,14 +717,12 @@ Allocations are permanent.
 
 - [ ] **Global Blocks for the existing Nodes.** Default: Section 7.2's /115 in a /100 Reservation for each Domain, under
       `1`, the existing Nodes sharing their Domain's Block.
-- [ ] **The Registry's own bootstrap.** The Registry Domain is `1-000-000` and its first Owner `1-000-001`, the
-      specification's author, who decides Allocations under `1-001-000` (Section 7.1); where its Replica outside GitHub
-      lives, and when a process takes over.
+- [ ] **The Registry's own bootstrap.** The Registry Domain is `1-000-000-000` and its first Owner `1-000-000-001`, the
+      specification's author, who decides Allocations under `1-000-001-000` (Section 7.1); where its Replica outside
+      GitHub lives, and when a process takes over.
 - [ ] **Binary form.** Adopt the 18-, 35-, 26-, 30-, 33- and 65-byte layouts of Section 4.4, or store text only.
-- [ ] **Type registry.** Where Types 8 to 15 are defined. Default: a section of this specification, changed only by pull
+- [ ] **Type registry.** Where Types 9 to 15 are defined. Default: a section of this specification, changed only by pull
       request.
-- [ ] **The Exclusion list** (Section 6.3): its contents, who maintains it, and whether Nodes apply it to the IDs they
-      issue.
 - [ ] **Verification mechanism.** Whether the GitHub Action sends the one-time code from the first day, or a maintainer
       does by hand until the Action is trusted.
 - [ ] **Lenient parsing.** Keep parsing strict, with no aliasing of `O`, `I` or `L` to digits, as specified, or
@@ -717,6 +746,7 @@ form is `Z-J70-000-058`, so it lies in the Test Block (Section 6.3). The seconds
 | Type 2, the epoch   | s = 0                      | `20000000000000000ZJ700000588000000000000`              | 40     |
 | Type 3, before 1970 | s = −1, ns = 500000000     | `30000000000000000ZJ700000587ZZZZZZZZZZZZFWTS80`        | 46     |
 | Type 2, year 1      | s = −62135596800           | `20000000000000000ZJ700000587ZZZZY646W280`              | 40     |
+| Type 8              | second Base `Z-J70-000-001` | `80000000000000000ZJ700000580000000000000000ZJ70000001` | 53     |
 | The Null ID         | 0                          | `000000000000000000000000000`                           | 27     |
 | Private             | Prefix `ZMXZ23N2C`, low 1  | `0ZMXZ23N2C00000000000000001`                           | 27     |
 | Extended header     | Type 16 / Type 1000        | `HH` / `JZ8`                                            |        |
@@ -742,6 +772,7 @@ The Base64 forms of the same IDs:
 | Type 2, the epoch   | `I2-------------2wIV---1c7----------`            | 35     |
 | Type 3, before 1970 | `I3-------------2wIV---1c6zzzzzzzzzzSnLJ-`       | 40     |
 | Type 2, year 1      | `I2-------------2wIV---1c6zzzz57QVZ-`            | 35     |
+| Type 8              | `I8-------------2wIV---1c-------------2wIV----0` | 46     |
 | The Null ID         | `E----------------------`                        | 23     |
 | Private             | `EEovwFuXN-------------0`                        | 23     |
 
@@ -774,8 +805,8 @@ and in the standard alphabet `IELp4Fr+PAc/qQUFA3l2uIiOwA2Gjlhd6nLQQ/2HyABWt`. Bo
 14, which is reserved, and the second holds `+` and `/`. Neither is read as the Type 4 ID.
 
 Property tests SHOULD check that the Canonical and Base64 forms preserve order: for random IDs, sorting the strings of
-either form gives the same order as sorting by Type, Base ID, seconds and nanoseconds, negative seconds included. They
-SHOULD also check that every form written for a random ID parse back to it, with and without the Short form's hyphens,
-and that the parser rejects a non-zero pad bit, a non-minimal header in either form, a Base64 Type of 2^80 or more, a
-nanosecond count of 10^9 or more, a character outside the form's alphabet, `+`, `/` and `=` among them, and a leading
-lower-case `e`, `i`, `o` or `u`.
+either form gives the same order as sorting by Type, Base ID, second Base ID, seconds and nanoseconds, negative seconds
+included. They SHOULD also check that every form written for a random ID parse back to it, with and without the Short
+form's hyphens, and that the parser rejects a non-zero pad bit, a non-minimal header in either form, a Base64 Type of
+2^80 or more, a nanosecond count of 10^9 or more, a character outside the form's alphabet, `+`, `/` and `=` among them,
+and a leading lower-case `e`, `i`, `o` or `u`.

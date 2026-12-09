@@ -12,6 +12,7 @@ foundations.md differ, the smaller document is the newer and is authoritative.
 | [domains.md](domains.md)         | Domains, Principals and Security Contexts: Rules, Permissions, Edges, Policies.  |
 | [perimeters.md](perimeters.md)   | Perimeters and Ingestion: how a record enters a Domain, and what checks it.        |
 | [peering.md](peering.md)         | Peering between Domains: Cards, Dossiers and pools, routes, the Peering SC.         |
+| [record-types.md](record-types.md) | The schema of bruce-db's own records, in GraphQL, with an example of each.     |
 | [example-smart-home.md](example-smart-home.md) | A Smart Home node's readings per day, and the life of a 32 GB card. |
 | [foundations.md](foundations.md) | The architecture, a work in progress, from identity to Replication and Sharding. |
 | [design.md](design.md)           | The detail: file formats, the DynamoDB table and the order of work.              |

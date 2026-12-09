@@ -53,8 +53,15 @@ question with a name. An Object ID arises in one of two ways, and the Sequence's
   devices sampling the same meter at the same slot write Versions of one Object, neither knowing of the other. The ID of
   the Entity observed is allocated once, when the application registers that Entity, from the Block of the Node which
   registered it, and every Observation of one Entity MUST use the same Type (bruce-id.md Section 4.2).
+- **A compound Object** is identified by two Entities and has no identity apart from them: a Membership by its Security
+  Context and its member, a Delegation by its Subject and its Actor, a Node's record by its Domain and its Principal, a
+  Peering by the two Domains. Its Object ID is the Compound ID of the two (bruce-id.md Section 4.2, Type 8), in the
+  order the record type states, so that two writers anywhere make Versions of one Object and the Perimeter refuses a
+  second Object for the pair without a lookup. The record carries the two IDs as fields as well, and the Perimeter MUST
+  check that the Object ID is the Compound ID of those two fields. Such a record has no `id` of its own; its history,
+  each change of Permissions, each rotation, its removal, is the Object's Versions.
 
-A Version of an observed Object never has its Object ID as its Absolute ID.
+A Version of an observed or a compound Object never has its Object ID as its Absolute ID.
 
 ### 2.3. The Predecessor
 
@@ -77,39 +84,76 @@ there is one, and on the Notarisations of the Domain holding it.
 
 A hash has one role left. A Client submitting a Version to a Trusted Node has no Absolute ID for it yet, so it names the
 submission by its **Content Hash**: a Hash ID (bruce-id.md Section 4.2), of the Type the Security Context's CipherSuite
-names, of the whole submitted object in canonical form. The Trusted Node answers with the Absolute ID it assigned,
-against that hash, or with the reason the submission was refused, and keeps the hash with the record as a checksum.
-Nothing rests on it.
+names, of the submission text's bytes (Section 3.1). The Trusted Node answers with the Absolute ID it assigned,
+against that hash, or with the reason the submission was refused, and keeps the hash with the record; its Notarisation
+names the Version by it (Section 4.3). It identifies nothing: two equal submissions have one Content Hash and are one
+Version.
 
-Every JSON value bruce-db stores, the Version's value and a clear payload alike, MUST be in bruce-db's canonical form:
-one byte sequence for one value, with no whitespace, members in a fixed order and numbers and strings in a single
-spelling. A Trusted Node MUST refuse a submission which is not canonical, so that nothing malformed enters the system,
-and a Node MAY check any record it receives in the same way. An encrypted payload is canonical plaintext encrypted,
-carried in a canonical envelope. Which canonical form, RFC 8785 or one of bruce-db's own, is an open decision.
+The hash is over the text's bytes, the value of the string which carries it, never over the escaped form in which a JSON
+envelope shows that string: the escaping is transport, as Base64 is in a JWS. The Client computes the hash of the text
+it composed and names its submission by it; the Trusted Node computes the hash of the text it received, refuses the
+submission if the two differ (perimeters.md Section 4.1), and stores and names the Version by its own computation.
+
+Every signature scheme hashes what it signs before signing, so a statement which names content by its Content Hash rests
+on exactly the assumption the signature over it already makes, provided the two hashes are one: a CipherSuite MUST name
+as the Type of its Content Hashes the hash function its signature scheme uses internally, so that no statement rests on
+a weaker hash than its own signature does, and a break of either is a break of both and no more. Which signed texts name
+content by hash and which carry it whole is Section 3.1's rule.
+
+Canonical form is the composer's duty, never the verifier's. A text which is signed or hashed, a submission or a
+Notary's or reviewer's statement (Section 3.1), MUST be composed in bruce-db's canonical form: one byte sequence for one
+value, with no whitespace, members in a fixed order and numbers and strings in a single spelling, so that equal
+submissions have equal Content Hashes and nothing malformed enters the system. A Trusted Node MUST refuse a submission
+whose text is not canonical, and a Node MAY check any text it receives in the same way. Nothing is ever serialised
+again to verify: a verifier hashes or verifies the bytes it finds in the string field which carries the text. The
+payload is outside even this: it is carried as a string holding the bytes the Author wrote, which bruce-db neither
+parses nor canonicalises, and an encrypted payload is those bytes encrypted. Which canonical form, RFC 8785 or one of
+bruce-db's own, is an open decision; the texts have only strings, lists and small integers to cover.
 
 ## 3. The Version
 
 ### 3.1. Value and metadata
 
 A record has two parts. The **value** is the Version itself, immutable, the same bytes on every copy. It is made of the
-**submission**, which the Author's Client composed and, under Public Key security, signed, and the identifiers the
-Trusted Node assigned when it admitted the submission. The submission holds:
+**submission**, one JSON text which the Author's Client composed and signed, carried as a
+string with the signature beside it; and the identifiers the Trusted Node assigned when it admitted the submission. The
+submission text holds:
 
 - the Sequence, and the Security Context the Object is in;
 - the Author, and the Actor where the write was delegated;
-- the Object ID, where the Author knows it: a later Version of a made Object, or any Version of an observed Object;
+- the Object ID, where the Author knows it: a later Version of a made Object, or any Version of an observed or a
+  compound Object;
 - the Predecessors;
 - the Version Time;
-- the payload, as the Author wrote it, clear or encrypted, which bruce-db never reads;
-- under Public Key security, the Author's signature over all of the above, by the scheme the Security Context's
-  CipherSuite names.
+- the payload, a string holding the bytes as the Author wrote them, with its content type, a media type, and, in an
+  encrypted Security Context, the period of the Security Context's key which encrypted it and the nonce; bruce-db never
+  reads it.
+
+Beside the text is the Author's signature over the text's bytes, by the scheme the Security Context's CipherSuite
+names. Every submission is signed, in every Domain and whatever Peering it may later cross; Shared Secret protects hops
+and replaces no signature (peering.md Section 4).
+
+Everything signed in bruce-db is carried this way, as a SignedText (record-types.md Section 2): one text in a field
+which is a string on the wire, with its signature beside it and never inside it. The signer composes the text once, in
+canonical form (Section 2.5), and signs its bytes; a verifier hashes or verifies the bytes it finds in the field, and
+nothing is ever serialised again to check anything, so a store, a schema version which does not know a field, or a
+library which spells a number differently can break no signature. A reader parses the text for its fields. A signed text
+names by Content Hash what is already in the record, and carries whole, as a text with its signature, what is not: a
+reviewer's or a Notary's statement names the submission by its hash, since the submission is the record's value, and the
+Notary's statement carries the reviewer's Review whole, since nothing else holds it. Whoever names content by its hash
+MUST have computed that hash from the bytes themselves (perimeters.md Section 5). The same rule one level down makes the
+payload a string, never JSON embedded in the submission, so that the bytes a reader decrypts or hands to an application
+are the bytes in the record, and a clear and an encrypted payload have one shape, which no store parses, indexes or
+normalises. The payload names no key: the Security Context's record says whether its payloads are encrypted, fixed when
+the SC is made, and a member holds the key for a period through a SecurityContextMemberKey (domains.md Section 4.7;
+record-types.md Section 4.4).
 
 The Trusted Node adds the Absolute ID and, for the first Version of a made Object, the Object ID. These are covered by
 its Notarisation (Section 4), not by the Author's signature, which was made before they existed.
 
 The **metadata** is what the store keeps beside the value and may add to as the record travels: its hash key and sort
 key, the Notarisations it has gathered (Section 4), the NodeID through which it came, which is its Lane, and the
-Content Hash if one is kept. A copy of a record on one Node may carry more Notarisations than a copy on another; the
+Content Hash. A copy of a record on one Node may carry more Notarisations than a copy on another; the
 value is identical on both.
 
 ### 3.2. Version Time
@@ -153,34 +197,40 @@ A record may cross several Perimeters in its life. An Author in Domain AA writes
 AA's Trusted Nodes, which notarises it. Under a Peering between AA and BB the record passes to BB, where one of BB's
 Trusted Nodes checks it against the Peering and notarises it again. Should BB pass it on under a further Peering, a
 third Notarisation follows. Each Notarisation is appended to the record's metadata; none is ever removed or replaced,
-so the metadata records the record's whole path. A Notarisation holds:
+so the metadata records the record's whole path. A Notarisation is a statement, one text the Notary composed, with the
+Notary's signature beside it (Section 4.3). The statement holds:
 
 - the Notary's Principal ID and its Domain's ID;
 - the Notary's time;
-- what it admitted: a write by the Author, with the compliance decision if there was one, or a transfer under a named
-  Peering from a named Domain;
-- the identifiers it assigned, if any;
-- its authenticator (Section 4.3).
+- the Version's Absolute ID and Object ID, which the Notary assigned on a write and confirms on a transfer, and the
+  submission's Content Hash, which binds the statement to the Version's bytes;
+- what it admitted: a write by the Author, with the reviewer's signed decision if there was a review, or a transfer
+  under a named Peering from a named Domain;
+- the signature of the Notarisation before it, if any, so that the chain is by value.
 
-### 4.3. The authenticator
+A Version whose Author is the admitting Trusted Node's own Principal, such as a reading a capture device takes and
+stores itself, is not notarised by that Node: the Author's signature is the Node's vouching, and a statement by the same
+Key over the same identifiers would add nothing but bytes. Such a record carries no Notarisation until it first crosses
+a Perimeter, where the Notary which admits it names the Author's signature as the one before its own, so that the chain
+is by value from the first signature. Until then the Version Time stands where the Notary's time would, since the Author
+and the Node whose clock would have stamped it are one. perimeters.md Sections 4.3 and 6.1 say what the Node writes and
+what a receiving Node checks.
 
-What a Notarisation carries as proof depends on the security in use:
+### 4.3. The signature
 
-- **Public Key.** The Notary signs, with its own Key, the Version's value together with every earlier Notarisation. The
-  chain can then be checked by anyone holding the Notaries' public keys, in any Domain and at any later time.
-- **Shared Secret.** The tag which authenticated the hop was verified by the Notary at Ingestion and is not kept, since
-  only the two parties to the hop could ever check it. The Notarisation is a statement, trusted within the Perimeter as
-  every record the Perimeter holds is trusted.
-
-A Domain MAY use both, a signed Notarisation on a record which arrived over a Shared Secret hop.
+The Notary signs its statement's bytes with its own Key, always. Since the statement names the Version by Content Hash
+and carries the previous Notarisation's signature, the chain can be checked by anyone holding the Notaries' public keys,
+in any Domain and at any later time, from the bytes as carried. Where the record crossed a hop which its Peering
+protects with Shared Secret (peering.md Section 4.2), the tag which authenticated the hop was verified by the Notary at
+Transfer and is not kept, since only the two parties to the hop could ever check it; the signature remains the proof.
 
 ### 4.4. Which Notarisation counts
 
 Validity is decided per Domain. Within Domain BB, a record is valid because BB's own Trusted Node notarised it; AA's
 Notarisation is provenance, which says where the record came from and lets it be traced to its Author and its Domain
 of origin. A Node MUST NOT serve or act on a record of foreign origin which lacks its own Domain's Notarisation, which
-is to say that every record enters through the Perimeter. The Domain of origin is that of the first Notarisation, and
-the record's hash key names it (Section 8).
+is to say that every record enters through the Perimeter. The Domain of origin is that of the first Notarisation, or the
+Author's where the record has none yet (Section 4.2), and the record's hash key names it (Section 8).
 
 ## 5. Sequences
 
@@ -274,7 +324,7 @@ write, one succeeds, and the other sees the new head, reads again and finds the 
 decisions is the order of the Owned Sequence's Versions, which every copy sees alike. No lease or fencing row is needed,
 and the rule is trivially satisfied by a single decider on a device.
 
-## 8. Hash keys
+## 8. Keys and storage
 
 A hash key is `<Domain ID>/<Kind>/<Sequence ID>`, each ID in Canonical form. The Domain is the record's Domain of
 origin, so that a Node tells its own records from its copies of another Domain's by the first part of the key. The Kind
@@ -286,6 +336,29 @@ which DynamoDB cannot do, cannot be relied upon by accident.
 
 On disk, every `data` Sequence is placed in a directory by the leading characters of its Sequence ID; the depth of the
 split is a setting of the store.
+
+The hash key and the sort key are part of the stored record on every backend, written into it beside the value and the
+metadata (record-types.md Section 3.5), as well as being DynamoDB's keys or a file's path and position. The redundancy
+is deliberate: a record read from any backend, or copied out of one, carries its own keys. A backend MAY derive what its
+layout already encodes rather than store it again, as a file-backed store may take the hash key from the path, provided
+every record it serves carries both.
+
+The IDs of the stored record's own fields, the keys, the Version's identifiers, the Content Hash, the Node and the Keys
+named in signatures, are held in one text form throughout a store, as bruce-id.md Section 3.3 asks of any one context,
+and in a store whose hash keys become file paths that form is the Canonical one, since a path must survive a
+case-insensitive file system and a Block is a prefix of the Canonical form alone. The IDs inside a SignedText are the
+signer's and are kept as written, in whatever form the signer chose, so a record may hold the same ID in two forms, once
+in the store's and once in the Author's; the store's form is the one it sorts and compares by.
+
+A SignedText, the submission and each Notary's or reviewer's statement (Section 3.1), is held by every store exactly as
+its bytes were signed, in the byte-string form the store has: a String or Binary attribute in DynamoDB, a byte string
+in a binary encoding such as CBOR, and in a JSON lines file either inline, as the JSON string the wire carries, or
+detached. A detached text's field holds `{"bytes": n}` in the record's line, and the text itself follows the line as the
+next n bytes and a newline, the detached texts of a record following it in the order their fields appear. Only a
+SignedText field may be detached, which is what makes the object form unambiguous to a reader of the schema, and a
+canonical text holds no newline, so the file stays one of lines. Detaching exists because a JSON text inside a JSON
+string pays a backslash for every quotation mark, and a signed text inside a record is JSON twice over
+(example-smart-home.md Section 4); a store which holds byte strings natively has nothing to detach.
 
 ## 9. Schemas
 
@@ -301,19 +374,26 @@ For checking against the master, this document departs from foundations.md as fo
 
 - The Absolute Hash is replaced by the Absolute ID, allocated; the Relative Hash by the Object ID, allocated or
   constructed; the Base by the Predecessor, renamed to avoid the Base ID of bruce-id.md.
+- A record identified by a pair of Entities, such as a Membership, has no ID of its own: its Object ID is the Compound
+  ID of the pair, bruce-id.md's Type 8, and its changes are its Versions.
+- A Trusted Node writing as its own Author, a device storing its own readings, writes no Notarisation: its signature is
+  the vouching, and the chain starts at the first Perimeter crossed.
+- The signed texts are a scalar of their own, SignedText, which a store holds byte-exact in its own byte-string form,
+  detached from the record's line in a JSON lines file (Section 8).
 - Identity Objects and Identity Hashes are gone, since nothing is identified by a hash. Canonical JSON remains as a
   requirement of well-formedness, and the Content Hash names a submission until it has an Absolute ID.
 - Absolute IDs are assigned by the admitting Trusted Node and returned to the Client, not chosen by the writer, and
   are Type 1 IDs, a Base ID with a Suffix, so that a Node's Block is spent on Entities and never on Versions.
 - A Sequence's ID is its Descriptor's Absolute ID, not a hash of the Descriptor; a schema's ID is allocated, not
   derived from the publisher's Key.
-- Notarisation is a chain, one entry per Perimeter crossed, with an authenticator which depends on the security in use.
-- The Author's signature is part of the value only under Public Key security.
+- Notarisation is a chain, one entry per Perimeter crossed, each signed by its Notary.
+- The Author's signature is always part of the value; Shared Secret protects hops and replaces no signature.
 
 ## 11. Open decisions
 
 - [ ] **Where Notarisations are kept**: within the record file beside the value, or in a table of their own, which
       matters for compaction and for devices.
-- [ ] **The canonical form**: RFC 8785, the JSON Canonicalization Scheme, or a form of bruce-db's own.
+- [ ] **The canonical form**: RFC 8785, the JSON Canonicalization Scheme, or a form of bruce-db's own; for composing
+  only, since nothing is serialised again to verify (Section 2.5).
 - [ ] **The name Object ID.** overview.md calls the same thing the Base ID of a resource, which collides with the Base
       ID of bruce-id.md; one of the two names should go.

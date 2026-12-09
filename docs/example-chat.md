@@ -1,10 +1,14 @@
 # A worked example: a chat message between two Domains
 
-This document walks one user story through bruce-db and shows the JSON at each step, so that the shapes in
-[records.md](records.md) can be seen whole. It is an illustration, not a specification: the field names are a draft for
-the Perimeters, Peering and Protection documents to confirm, and every message is shown pretty-printed, although on the
-wire and in the store each is in bruce-db's canonical form, one line with no whitespace and its members in a fixed
-order. Terms in capitals are defined in the [glossary](glossary.md).
+This document walks one user story through bruce-db and shows the JSON at each step, so that the shapes of
+[record-types.md](record-types.md) can be seen whole and in use. It is an illustration, not a specification. Every
+message and record is shown pretty-printed, although on the wire and in the store each is in bruce-db's canonical form,
+one line with no whitespace; this example keeps members in the order the schema declares them, records.md Section 11
+leaving the choice of canonical form open. Every member of every object is shown. Only the bytes of a signature, a tag
+and a Shard's data are abbreviated with …, since they hold no structure and cannot be real without keys; every Content
+Hash is real, the Type 4 ID of the SHA-256 digest of the bytes it names, which a reader can recompute from the text
+shown. Each message carries `__typename` first, naming its type in record-types.md Section 7. Terms in capitals are
+defined in the [glossary](glossary.md).
 
 ## 1. The story
 
@@ -15,147 +19,212 @@ Block allocated through the Registry. Type 0 IDs are written in their Short form
 keys `hashKey` and `sortKey` and in URLs, where the Canonical form a store or a path keeps is shown (bruce-id.md Section
 3.3). Bob's Domain, BB, never asked for an Allocation and uses the private range `ZMXZ23N2C`, chosen by its 40 random
 bits. The chat between them is a Sequence in a Security Context of Alice's Domain, of which Bob's Principal is a member
-with Read and Write. The two Domains have a Peering covering that Security Context, under Shared Secret security,
-carried as two Shards through two cloud relays run by different providers. Alice's Domain requires a compliance check on
-everything written into shared Security Contexts.
+with Read and Write. The Security Context is a clear one, so that the messages can be read here; an encrypted one would
+differ only in its payloads, which would be Base64 ciphertext with a key period and a nonce beside them (records.md
+Section 3.1). The two Domains have a Peering covering that Security Context, with Shared Secret on its hops, carried as
+two Shards through two cloud relays run by different providers. Alice's Domain requires a compliance check on everything
+written into shared Security Contexts.
 
 | Who or what | ID |
 | --- | --- |
 | Domain AA, Alice's | `Z-J70-000-000` |
 | Alice, a user Principal and AA's founding Owner | `Z-J70-000-001` |
 | AA's Trusted Node, a system Principal | `Z-J70-000-002` |
+| AA's Root Security Context | `Z-J70-000-003` |
 | Alice's phone, the system Principal which acts for her | `Z-J70-000-004` |
 | AA's compliance function, a system Principal | `Z-J70-000-005` |
-| The chat's Security Context | `Z-J70-000-006` |
+| The chat's Security Context, a clear one | `Z-J70-000-006` |
 | The chat's Sequence | `Z-J70-000-007` |
 | Alice's current signing Key | `Z-J70-000-008` |
-| The Security Context's current encryption Key | `Z-J70-000-00C` |
-| AA's Peering record for BB | `Z-J70-000-009` |
+| AA's Peering record for BB, a Compound ID of AA and BB | `80000000000000000ZJ70000000ZMXZ23N2C00000000000000001` |
 | The chat application's message schema | `Z-J70-000-00B` |
+| The compliance function's signing Key | `Z-J70-000-00D` |
+| AA's Trusted Node's signing Key | `Z-J70-000-00F` |
+| AA's pool record | `Z-J70-000-00H` |
+| AA's oversight Security Context | `Z-J70-000-00M` |
 | Domain BB, Bob's | `ZM-XZ2-3N2-C00-000-000-000-000-001` |
 | Bob, a user Principal | `ZM-XZ2-3N2-C00-000-000-000-000-002` |
 | BB's Trusted Node | `ZM-XZ2-3N2-C00-000-000-000-000-003` |
-| BB's Peering record for AA | `ZM-XZ2-3N2-C00-000-000-000-000-004` |
+| BB's Root Security Context | `ZM-XZ2-3N2-C00-000-000-000-000-009` |
+| BB's Peering record for AA, a Compound ID of BB and AA | `8ZMXZ23N2C000000000000000010000000000000000ZJ70000000` |
 | BB's oversight Security Context | `ZM-XZ2-3N2-C00-000-000-000-000-005` |
+| BB's pool record | `ZM-XZ2-3N2-C00-000-000-000-000-006` |
+| BB's Trusted Node's signing Key | `ZM-XZ2-3N2-C00-000-000-000-000-008` |
 
 Alice types "Hi Bob, are you free at 3?" on her phone.
 
 ## 2. The Client composes and submits
 
-The application on Alice's phone composes the submission. The Security Context is an encrypted one under Public Key
-security, so the application writes the message as canonical JSON, encrypts it under the Security Context's current
-Key, and signs the whole submission with Alice's Key. The cipher, the signature scheme and the hash are those of
-the Security Context's CipherSuite, so no record names an algorithm. It names the submission by its Content Hash, a Hash
-ID of the Type the CipherSuite names, here Type 4, the SHA-256 digest of the `submission` member in canonical form, and
-sends it to AA's Trusted Node. There is no Absolute ID yet.
+The application on Alice's phone writes the message as the chat application's own JSON, with its schema's ID, and that
+text is the payload, carried as a string exactly as written (records.md Section 3.1):
+
+```json
+{"schema":"Z-J70-000-00B","text":"Hi Bob, are you free at 3?"}
+```
+
+Around it the application composes the submission, a `Submission` (record-types.md Section 3.1), as one text in
+canonical form. Alice is present and typing, so the phone signs the text's bytes with her Key and names itself as Actor
+for the audit trail only; no Delegation is involved (domains.md Section 3.4). The signature scheme and the hash are
+those of the Security Context's CipherSuite, so no record names an algorithm. The submission text is:
 
 ```json
 {
-  "message": "submit",
-  "contentHash": "40ZWW5FKFJ3W2GNHP0JAHFR2RAGPQ7F097XQGQK4FP6LFNLX6DVS6",
-  "submission": {
-    "sequence": "Z-J70-000-007",
-    "securityContext": "Z-J70-000-006",
-    "author": "Z-J70-000-001",
-    "actor": "Z-J70-000-004",
-    "predecessors": [],
-    "versionTime": "2026-12-04T09:15:30Z",
-    "payload": {
-      "key": "Z-J70-000-00C",
-      "nonce": "q3Zt0b4Qm1k7xY2P",
-      "ciphertext": "0bD5…base64 of the encrypted canonical message…"
-    },
-    "signature": {
-      "key": "Z-J70-000-008",
-      "value": "Lk3f…base64, over the canonical submission without this member…"
-    }
-  }
+  "sequence": "Z-J70-000-007",
+  "securityContext": "Z-J70-000-006",
+  "author": "Z-J70-000-001",
+  "actor": "Z-J70-000-004",
+  "predecessors": [],
+  "versionTime": "2026-12-04T09:15:30Z",
+  "contentType": "application/json",
+  "payload": "{\"schema\":\"Z-J70-000-00B\",\"text\":\"Hi Bob, are you free at 3?\"}"
 }
-```
-
-Had the Security Context been a clear one, the payload would have been the message itself, which the application
-had already put in canonical form:
-
-```json
-"payload": { "schema": "Z-J70-000-00B", "text": "Hi Bob, are you free at 3?" }
 ```
 
 The submission carries no Object ID because a chat message is a made Object and this is its first Version; the Trusted
 Node will assign one. A reply or an edit would carry the Object ID it belongs to and the Absolute ID it was made from as
-its Predecessor.
+its Predecessor. The application names the submission by its Content Hash, the Type 4 ID of the SHA-256 digest of the
+text's 282 bytes: the bytes of the text itself, the value of the `submission` string, never of the escaped form in which
+the message below shows it. It sends a `Submit` message to AA's Trusted Node: the text, the signature beside it, and the
+hash. This is the first signature envelope: the signed text is the `submission` member, a string, and the signature over
+it stands beside it, never inside it. There is no Absolute ID yet.
+
+```json
+{
+  "__typename": "Submit",
+  "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+  "submission": "{\"sequence\":\"Z-J70-000-007\",\"securityContext\":\"Z-J70-000-006\",\"author\":\"Z-J70-000-001\",\"actor\":\"Z-J70-000-004\",\"predecessors\":[],\"versionTime\":\"2026-12-04T09:15:30Z\",\"contentType\":\"application/json\",\"payload\":\"{\\\"schema\\\":\\\"Z-J70-000-00B\\\",\\\"text\\\":\\\"Hi Bob, are you free at 3?\\\"}\"}",
+  "signature": {
+    "key": "Z-J70-000-008",
+    "value": "Lk3fWq9pZr…"
+  }
+}
+```
 
 ## 3. The Trusted Node checks and refers
 
-AA's Trusted Node checks that the submission is canonical, that the phone holds a Delegation from Alice, that Alice has
-Write in the Security Context, and that the signature verifies against Alice's current Key. The Domain requires a
-compliance check for this Security Context, so the Node passes the submission to the compliance function, a Principal
-with Read in the Security Context through an Edge from AA's oversight Security Context:
+AA's Trusted Node checks that the submission text is canonical JSON of a `Submission`'s shape, that the Content Hash it
+computes from the text's bytes is the one the phone sent, so that both have hashed the same bytes, that Alice has Write
+in the Security Context, and that the signature verifies against the text's bytes and Alice's current Key (perimeters.md
+Section 4.1). The Domain requires a compliance check for this Security Context, so the Node sends the compliance
+function, a Principal with Read in the Security Context through an Edge from AA's oversight Security Context, a
+`ReviewRequest`: the submission exactly as submitted, with the Domain and the Security Context named.
 
 ```json
 {
-  "message": "review",
-  "contentHash": "40ZWW5FKFJ3W2GNHP0JAHFR2RAGPQ7F097XQGQK4FP6LFNLX6DVS6",
+  "__typename": "ReviewRequest",
+  "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
   "domain": "Z-J70-000-000",
   "securityContext": "Z-J70-000-006",
-  "submission": { "…": "as submitted" }
+  "submission": "{\"sequence\":\"Z-J70-000-007\",\"securityContext\":\"Z-J70-000-006\",\"author\":\"Z-J70-000-001\",\"actor\":\"Z-J70-000-004\",\"predecessors\":[],\"versionTime\":\"2026-12-04T09:15:30Z\",\"contentType\":\"application/json\",\"payload\":\"{\\\"schema\\\":\\\"Z-J70-000-00B\\\",\\\"text\\\":\\\"Hi Bob, are you free at 3?\\\"}\"}",
+  "signature": {
+    "key": "Z-J70-000-008",
+    "value": "Lk3fWq9pZr…"
+  }
 }
 ```
 
-The compliance function recovers the Key from its own Membership, decrypts the payload, reads it and answers:
+The compliance function reads the payload, decides, and composes a `ReviewStatement` naming the submission by its
+Content Hash, itself as reviewer, and its decision. That statement is the second signature envelope: the function signs
+its bytes with its own Key, so that the approval is the reviewer's own statement and not the Node's report of it, and
+answers with a `Review`, the statement text with the signature beside it. The statement text is:
 
 ```json
 {
-  "message": "decision",
-  "contentHash": "40ZWW5FKFJ3W2GNHP0JAHFR2RAGPQ7F097XQGQK4FP6LFNLX6DVS6",
+  "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
   "reviewer": "Z-J70-000-005",
-  "decision": "accept"
+  "decision": "ACCEPT"
 }
 ```
 
-Had it refused, the decision would have been `"reject"` with a `"reason"`, and the Trusted Node would have answered the
-phone with the same reason and written nothing:
+The `Review` message:
 
 ```json
-{ "message": "rejected", "contentHash": "40ZWW5FK…", "reason": "Contains a card number" }
+{
+  "__typename": "Review",
+  "statement": "{\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"reviewer\":\"Z-J70-000-005\",\"decision\":\"ACCEPT\"}",
+  "signature": {
+    "key": "Z-J70-000-00D",
+    "value": "Tq8wNc2vHd…"
+  }
+}
+```
+
+Had it refused, the statement would have carried `REJECT` and a reason, and the Trusted Node would have answered the
+phone with a `Rejected` naming the same Content Hash, and written nothing:
+
+```json
+{
+  "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+  "reviewer": "Z-J70-000-005",
+  "decision": "REJECT",
+  "reason": "Contains a card number"
+}
+```
+
+```json
+{
+  "__typename": "Rejected",
+  "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+  "reason": "Contains a card number"
+}
 ```
 
 ## 4. The Trusted Node admits and answers
 
-The Node allocates an Absolute ID, a Type 1 ID whose Base ID is the Node's own, `…002`, and whose Suffix is the
-next the Node has not used, makes it the Object ID too since this is a made Object's first Version, notarises the record
-and stores it. Its answer to the phone names the submission by its Content Hash and gives back the identifiers and the
-Notarisation:
+The Node allocates an Absolute ID, a Type 1 ID whose Base ID is the Node's own, `Z-J70-000-002`, and whose Suffix is the
+next the Node has not used, and makes it the Object ID too, since this is a made Object's first Version. It then
+composes its `NotaryStatement`: the identifiers it assigned, the submission's Content Hash, which binds the statement to
+the submission's bytes, and what it admitted, a write by Alice carrying the reviewer's `Review` exactly as the reviewer
+signed it, text and signature. This is the third signature envelope, and it contains the second: the Review's statement
+is a string inside the Notary's statement, so that anyone holding the two Keys can check both from the bytes as carried.
+The statement text is:
 
 ```json
 {
-  "message": "accepted",
-  "contentHash": "40ZWW5FKFJ3W2GNHP0JAHFR2RAGPQ7F097XQGQK4FP6LFNLX6DVS6",
+  "notary": "Z-J70-000-002",
+  "domain": "Z-J70-000-000",
+  "time": "2026-12-04T09:15:31.204Z",
   "absoluteId": "10000000000000000ZJ7000000200000000000000000000000CR7",
   "objectId": "10000000000000000ZJ7000000200000000000000000000000CR7",
-  "notarisation": {
-    "notary": "Z-J70-000-002",
-    "domain": "Z-J70-000-000",
-    "time": "2026-12-04T09:15:31.204Z",
-    "admitted": {
-      "kind": "write",
-      "author": "Z-J70-000-001",
-      "compliance": "accept",
-      "reviewer": "Z-J70-000-005"
-    },
-    "assigned": {
-      "absoluteId": "10000000000000000ZJ7000000200000000000000000000000CR7",
-      "objectId": "10000000000000000ZJ7000000200000000000000000000000CR7"
-    },
-    "signature": {
-      "key": "Z-J70-000-00F",
-      "value": "9hR2…over the value and this entry…"
+  "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+  "admitted": {
+    "kind": "WRITE",
+    "author": "Z-J70-000-001",
+    "review": {
+      "statement": "{\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"reviewer\":\"Z-J70-000-005\",\"decision\":\"ACCEPT\"}",
+      "signature": {
+        "key": "Z-J70-000-00D",
+        "value": "Tq8wNc2vHd…"
+      }
     }
   }
 }
 ```
 
-The record as stored in AA. The value is the submission plus the assigned identifiers, and never changes; the metadata
-is the store's, and grows:
+The Node signs the statement's bytes with its own Key, which makes the `Notarisation`, admits the record in one
+transaction, and answers the phone with an `Accepted`, naming the submission by its Content Hash and giving back the
+identifiers and the Notarisation. The statement is one string, so the Review's statement within it is escaped twice.
+
+```json
+{
+  "__typename": "Accepted",
+  "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+  "absoluteId": "10000000000000000ZJ7000000200000000000000000000000CR7",
+  "objectId": "10000000000000000ZJ7000000200000000000000000000000CR7",
+  "notarisation": {
+    "statement": "{\"notary\":\"Z-J70-000-002\",\"domain\":\"Z-J70-000-000\",\"time\":\"2026-12-04T09:15:31.204Z\",\"absoluteId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"objectId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"admitted\":{\"kind\":\"WRITE\",\"author\":\"Z-J70-000-001\",\"review\":{\"statement\":\"{\\\"contentHash\\\":\\\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\",\"signature\":{\"key\":\"Z-J70-000-00D\",\"value\":\"Tq8wNc2vHd…\"}}}}",
+    "signature": {
+      "key": "Z-J70-000-00F",
+      "value": "9hR2Km5xBt…"
+    }
+  }
+}
+```
+
+The record as stored in AA, a `StoredRecord` (record-types.md Section 3.5). The value is the submission text, Alice's
+signature and the assigned identifiers, and never changes; the metadata is the store's, and grows. All three envelopes
+are in it: the submission signed by Alice, in the value; the Notary's statement signed by the Node, in the metadata; and
+within that statement the reviewer's statement signed by the compliance function.
 
 ```json
 {
@@ -164,13 +233,23 @@ is the store's, and grows:
   "value": {
     "absoluteId": "10000000000000000ZJ7000000200000000000000000000000CR7",
     "objectId": "10000000000000000ZJ7000000200000000000000000000000CR7",
-    "submission": { "…": "exactly as submitted, signature included" }
+    "submission": "{\"sequence\":\"Z-J70-000-007\",\"securityContext\":\"Z-J70-000-006\",\"author\":\"Z-J70-000-001\",\"actor\":\"Z-J70-000-004\",\"predecessors\":[],\"versionTime\":\"2026-12-04T09:15:30Z\",\"contentType\":\"application/json\",\"payload\":\"{\\\"schema\\\":\\\"Z-J70-000-00B\\\",\\\"text\\\":\\\"Hi Bob, are you free at 3?\\\"}\"}",
+    "signature": {
+      "key": "Z-J70-000-008",
+      "value": "Lk3fWq9pZr…"
+    }
   },
   "metadata": {
-    "contentHash": "40ZWW5FKFJ3W2GNHP0JAHFR2RAGPQ7F097XQGQK4FP6LFNLX6DVS6",
-    "nodeId": "Z-J70-000-00G",
+    "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+    "nodeId": "Z-J70-000-002",
     "notarisations": [
-      { "…": "the Notarisation above" }
+      {
+        "statement": "{\"notary\":\"Z-J70-000-002\",\"domain\":\"Z-J70-000-000\",\"time\":\"2026-12-04T09:15:31.204Z\",\"absoluteId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"objectId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"admitted\":{\"kind\":\"WRITE\",\"author\":\"Z-J70-000-001\",\"review\":{\"statement\":\"{\\\"contentHash\\\":\\\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\",\"signature\":{\"key\":\"Z-J70-000-00D\",\"value\":\"Tq8wNc2vHd…\"}}}}",
+        "signature": {
+          "key": "Z-J70-000-00F",
+          "value": "9hR2Km5xBt…"
+        }
+      }
     ]
   }
 }
@@ -180,41 +259,76 @@ That is the end of the story within Alice's Domain. The phone shows the message 
 
 ## 5. The Peering
 
-Both Domains hold a record of the Peering, each in its own Root Security Context, each administered by its own Owner.
-AA's says what it sends and under what terms; BB's says what it accepts, and names the oversight Security Context whose
-Read Membership in the chat BB required before it would peer. The method is Shared Secret: the two Trusted Nodes hold a
-pool of pre-shared key material, exchanged when Alice and Bob met, which the records reference but never contain.
+Both Domains hold a record of the Peering, a `Peering` (record-types.md Section 4.7), each in its own Root Security
+Context, each administered by its own Owner. AA's says what it sends and under what terms; BB's says what it accepts,
+and names the oversight Security Context whose Read Membership in the chat BB required before it would peer. Every
+record is signed by its Author and every Notarisation by its Notary whatever the Peering; this Peering adds Shared
+Secret on its hops as well, by naming a pool: the two Trusted Nodes hold that pool of pre-shared key material, exchanged
+when Alice and Bob met, which the records reference but never contain (peering.md Section 4). A Peering which named no
+pool would tag nothing, and one whose `sharding` were 1, 1 and 1 would send the record whole over a single route; two
+individuals who trust the signatures alone would peer so.
+
+AA's record:
 
 ```json
 {
-  "absoluteId": "Z-J70-000-009",
-  "kind": "peering",
+  "domain": "Z-J70-000-000",
   "peer": "ZM-XZ2-3N2-C00-000-000-000-000-001",
-  "securityContexts": [ "Z-J70-000-006" ],
-  "direction": "both",
-  "method": { "kind": "shared-secret", "pool": "Z-J70-000-00H", "mac": "wegman-carter-poly1305" },
-  "sharding": { "n": 2, "k": 2, "t": 1, "field": "xor" },
+  "securityContexts": [
+    "Z-J70-000-006"
+  ],
+  "direction": "BOTH",
+  "pool": "Z-J70-000-00H",
+  "sharding": {
+    "n": 2,
+    "k": 2,
+    "t": 1
+  },
   "routes": [
-    { "shard": 1, "relay": "https://relay.provider-one.example/00000000000000000ZJ70000000" },
-    { "shard": 2, "relay": "https://relay.provider-two.example/00000000000000000ZJ70000000" }
-  ]
+    {
+      "shard": 1,
+      "url": "https://relay.provider-one.example/00000000000000000ZJ70000000"
+    },
+    {
+      "shard": 2,
+      "url": "https://relay.provider-two.example/00000000000000000ZJ70000000"
+    }
+  ],
+  "status": "ACTIVE"
 }
 ```
 
+BB's record:
+
 ```json
 {
-  "absoluteId": "ZM-XZ2-3N2-C00-000-000-000-000-004",
-  "kind": "peering",
+  "domain": "ZM-XZ2-3N2-C00-000-000-000-000-001",
   "peer": "Z-J70-000-000",
-  "securityContexts": [ "Z-J70-000-006" ],
-  "direction": "both",
-  "oversight": { "securityContext": "ZM-XZ2-3N2-C00-000-000-000-000-005", "requires": "Read" },
-  "method": { "kind": "shared-secret", "pool": "ZM-XZ2-3N2-C00-000-000-000-000-006", "mac": "wegman-carter-poly1305" },
-  "sharding": { "n": 2, "k": 2, "t": 1, "field": "xor" },
+  "securityContexts": [
+    "Z-J70-000-006"
+  ],
+  "direction": "BOTH",
+  "oversight": {
+    "securityContext": "ZM-XZ2-3N2-C00-000-000-000-000-005",
+    "requires": "READ"
+  },
+  "pool": "ZM-XZ2-3N2-C00-000-000-000-000-006",
+  "sharding": {
+    "n": 2,
+    "k": 2,
+    "t": 1
+  },
   "routes": [
-    { "shard": 1, "relay": "https://relay.provider-one.example/00000000000000000ZJ70000000" },
-    { "shard": 2, "relay": "https://relay.provider-two.example/00000000000000000ZJ70000000" }
-  ]
+    {
+      "shard": 1,
+      "url": "https://relay.provider-one.example/00000000000000000ZJ70000000"
+    },
+    {
+      "shard": 2,
+      "url": "https://relay.provider-two.example/00000000000000000ZJ70000000"
+    }
+  ],
+  "status": "ACTIVE"
 }
 ```
 
@@ -224,89 +338,131 @@ Edges is covered too, as it stands from time to time.
 ## 6. The record leaves Alice's Domain
 
 The relays are Replicas with Replicate and nothing else: each receives one Shard of every record in the Peering's Lane
-and serves it by cursor to whoever authenticates under the Peering. AA's Trusted Node splits the stored record, value
-and metadata together, into two Shards with fresh randomness, so that either relay alone holds nothing but noise, and
-tags each Shard with a Wegman-Carter code from the pool. Shard 1, as written to the first relay:
+and serves it by Cursor to whoever authenticates under the Peering. AA's Trusted Node splits the stored record, value
+and metadata together, 1548 bytes in canonical form, into two Shards with fresh randomness, so that either relay alone
+holds nothing but noise, and tags each Shard with a Wegman-Carter code from the pool. Shard 1, a `Shard`
+(record-types.md Section 7), as written to the first relay:
 
 ```json
 {
-  "message": "shard",
-  "peering": "Z-J70-000-009",
+  "__typename": "Shard",
+  "peering": "80000000000000000ZJ70000000ZMXZ23N2C00000000000000001",
   "sequence": 1042,
   "absoluteId": "10000000000000000ZJ7000000200000000000000000000000CR7",
   "index": 1,
   "n": 2,
   "k": 2,
   "t": 1,
-  "length": 1418,
-  "data": "Xc81…base64, 1418 bytes of the record XORed with fresh randomness…",
-  "tag": { "poolOffset": 204800, "value": "Ue7k…base64, 16 bytes…" }
+  "length": 1548,
+  "data": "Xc81Rm3kPq…",
+  "tag": {
+    "pool": "Z-J70-000-00H",
+    "poolOffset": 204800,
+    "value": "Ue7kDw2sLm…"
+  }
 }
 ```
 
 Shard 2 is the same envelope with `"index": 2` and the randomness itself as its data, tagged from the next pool offset.
-The record is encrypted under the Security Context's cipher as well, since it was encrypted at rest in AA, so the relays
-see Shards of ciphertext; the Shards would have protected a clear record just as completely.
+The record is in the clear in AA, so the Shards are what protects it on the relays; had the Security Context been an
+encrypted one the relays would have held Shards of ciphertext, protected twice.
 
 ## 7. Bob's Domain pulls, checks and notarises
 
-BB's Trusted Node pulls each relay from its Cursor for the Peering's Lane:
+BB's Trusted Node pulls each relay from its Cursor for the Peering's Lane with a `Changes` message:
 
 ```json
-{ "message": "changes", "peering": "ZM-XZ2-3N2-C00-000-000-000-000-004", "after": 1041, "limit": 100 }
+{
+  "__typename": "Changes",
+  "peering": "8ZMXZ23N2C000000000000000010000000000000000ZJ70000000",
+  "after": 1041,
+  "limit": 100
+}
 ```
 
 Each relay answers with the Shards after that sequence number. Once BB's Node holds both Shards of 1042 it verifies each
-tag against the pool, reconstructs the record, and checks: that the Peering covers the record's Security Context; that
-BB's oversight Security Context holds Read there; that the record is canonical; that the Base ID of the Absolute ID lies
-in a Block held by the Node which AA's Notarisation says issued it, AA's Block; and that the Author is a member of the
-Security Context with Write, as the copy of the Security Context's Memberships BB has received under the same Peering
-says. It then appends its own Notarisation. Under Shared Secret the tag which authenticated the hop has done its work
-and is not kept; the Notarisation is a statement, trusted within BB as all of BB's records are.
+tag against the pool, reconstructs the record, and checks (perimeters.md Section 4.2): that the Peering covers the
+record's Security Context; that BB's oversight Security Context holds Read there; that AA's Notarisation verifies
+against AA's Node's Key, as the Dossier BB follows gives it; that the record's texts are canonical; that the Base ID of
+the Absolute ID lies in a Block held by the Node which AA's Notarisation says issued it, AA's Block; and that the Author
+is a member of the Security Context with Write, as the copy of the Security Context's Memberships BB has received under
+the same Peering says. It then composes its own `NotaryStatement`, confirming the identifiers AA assigned and carrying
+AA's Notary's signature as its `previous`, so that the chain is by value:
 
-The record as stored in BB. The hash key still names AA, the Domain of origin, so BB's Nodes tell their own records from
-copies of Alice's at a glance:
+```json
+{
+  "notary": "ZM-XZ2-3N2-C00-000-000-000-000-003",
+  "domain": "ZM-XZ2-3N2-C00-000-000-000-000-001",
+  "time": "2026-12-04T09:15:40.017Z",
+  "absoluteId": "10000000000000000ZJ7000000200000000000000000000000CR7",
+  "objectId": "10000000000000000ZJ7000000200000000000000000000000CR7",
+  "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+  "admitted": {
+    "kind": "TRANSFER",
+    "peering": "8ZMXZ23N2C000000000000000010000000000000000ZJ70000000",
+    "from": "Z-J70-000-000",
+    "routes": [
+      1,
+      2
+    ]
+  },
+  "previous": "9hR2Km5xBt…"
+}
+```
+
+BB's Node signs the statement with its own Key, as every Notary signs; the tag which authenticated the hop has done its
+work and is not kept. The record as stored in BB: the value is identical to AA's, byte for byte, the hash key still
+names AA, the Domain of origin, so BB's Nodes tell their own records from copies of Alice's at a glance, and the
+metadata is BB's own, with both Notarisations.
 
 ```json
 {
   "hashKey": "00000000000000000ZJ70000000/data/00000000000000000ZJ70000007",
   "sortKey": "2026-12-04T09:15:30Z/10000000000000000ZJ7000000200000000000000000000000CR7",
-  "value": { "…": "identical to the value stored in AA" },
+  "value": {
+    "absoluteId": "10000000000000000ZJ7000000200000000000000000000000CR7",
+    "objectId": "10000000000000000ZJ7000000200000000000000000000000CR7",
+    "submission": "{\"sequence\":\"Z-J70-000-007\",\"securityContext\":\"Z-J70-000-006\",\"author\":\"Z-J70-000-001\",\"actor\":\"Z-J70-000-004\",\"predecessors\":[],\"versionTime\":\"2026-12-04T09:15:30Z\",\"contentType\":\"application/json\",\"payload\":\"{\\\"schema\\\":\\\"Z-J70-000-00B\\\",\\\"text\\\":\\\"Hi Bob, are you free at 3?\\\"}\"}",
+    "signature": {
+      "key": "Z-J70-000-008",
+      "value": "Lk3fWq9pZr…"
+    }
+  },
   "metadata": {
-    "contentHash": "40ZWW5FKFJ3W2GNHP0JAHFR2RAGPQ7F097XQGQK4FP6LFNLX6DVS6",
-    "nodeId": "ZM-XZ2-3N2-C00-000-000-000-000-007",
+    "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+    "nodeId": "ZM-XZ2-3N2-C00-000-000-000-000-003",
     "notarisations": [
-      { "…": "AA's Notarisation, unchanged" },
       {
-        "notary": "ZM-XZ2-3N2-C00-000-000-000-000-003",
-        "domain": "ZM-XZ2-3N2-C00-000-000-000-000-001",
-        "time": "2026-12-04T09:15:40.017Z",
-        "admitted": {
-          "kind": "transfer",
-          "peering": "ZM-XZ2-3N2-C00-000-000-000-000-004",
-          "from": "Z-J70-000-000",
-          "routes": [ 1, 2 ]
-        },
-        "signature": null
+        "statement": "{\"notary\":\"Z-J70-000-002\",\"domain\":\"Z-J70-000-000\",\"time\":\"2026-12-04T09:15:31.204Z\",\"absoluteId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"objectId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"admitted\":{\"kind\":\"WRITE\",\"author\":\"Z-J70-000-001\",\"review\":{\"statement\":\"{\\\"contentHash\\\":\\\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\",\"signature\":{\"key\":\"Z-J70-000-00D\",\"value\":\"Tq8wNc2vHd…\"}}}}",
+        "signature": {
+          "key": "Z-J70-000-00F",
+          "value": "9hR2Km5xBt…"
+        }
+      },
+      {
+        "statement": "{\"notary\":\"ZM-XZ2-3N2-C00-000-000-000-000-003\",\"domain\":\"ZM-XZ2-3N2-C00-000-000-000-000-001\",\"time\":\"2026-12-04T09:15:40.017Z\",\"absoluteId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"objectId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"admitted\":{\"kind\":\"TRANSFER\",\"peering\":\"8ZMXZ23N2C000000000000000010000000000000000ZJ70000000\",\"from\":\"Z-J70-000-000\",\"routes\":[1,2]},\"previous\":\"9hR2Km5xBt…\"}",
+        "signature": {
+          "key": "ZM-XZ2-3N2-C00-000-000-000-000-008",
+          "value": "Vb4nJs7yQe…"
+        }
       }
     ]
   }
 }
 ```
 
-Bob's application, a Client of BB's Trusted Node, is served the record as a Read member of the Security Context,
-recovers the Key from Bob's Membership, decrypts the payload, and shows "Hi Bob, are you free at 3?". Bob's reply is the
-same story with the Domains exchanged: his Client submits to BB's Trusted Node, which allocates an Absolute ID under its
-own private Base ID, notarises, and writes Shards to the relays; AA's Node pulls, checks and notarises again, and
-Alice's phone is served the reply.
+Bob's application, a Client of BB's Trusted Node, is served the record as a Read member of the Security Context, parses
+the submission text for its payload, and shows "Hi Bob, are you free at 3?". Bob's reply is the same story with the
+Domains exchanged: his Client submits to BB's Trusted Node, which allocates an Absolute ID under its own private Base
+ID, notarises, and writes Shards to the relays; AA's Node pulls, checks and notarises again, and Alice's phone is served
+the reply.
 
 ## 8. What the example leaves open
 
 - **Direct pull.** With a single route and no Sharding, BB's Node could pull from AA's Node directly, with only the
   Wegman-Carter tag on each record; the Peering's `routes` would name AA's endpoint. Two individuals sharing a chat
-  would prefer it. How two Domains behind home routers find and reach each other is a topic of its own for the Peering
-  document.
-- **Field names and envelopes** are a draft, to be fixed by the Perimeters, Peering and Protection documents, as is
-  the canonical form itself (records.md Section 11).
+  would prefer it. How two Domains behind home routers find and reach each other is peering.md Section 12's.
+- **The canonical form**: this example keeps members in the schema's order; records.md Section 11 leaves RFC 8785 or a
+  form of bruce-db's own open. The Content Hashes shown are of the texts as shown here.
 - **The compliance exchange**: whether the compliance function is called synchronously, as shown, or follows a
   Sequence of pending submissions as a decider does an Owned Sequence.

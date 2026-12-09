@@ -1,0 +1,1194 @@
+# Record types: the schema
+
+## 1. Introduction
+
+### 1.1. Purpose and scope
+
+This document is the first draft of the schema of bruce-db's own records, written in the GraphQL schema language, with
+an example of each type. It covers the record: the submission an Author composes, the reviewer's and the Notary's
+statements, the Version, and the record as stored ([records.md](records.md)); the System Entities a Domain keeps,
+Domain, Principal, Key, Delegation, Security Context, Membership and Edge, Policy, Binding, Node, Peering, Pool and
+Descriptor ([domains.md](domains.md), [peering.md](peering.md)); the Registry's Allocation and Contact
+([bruce-id.md](bruce-id.md) Section 7); the messages of the Peering Security Context; and the messages on the wire
+between a Client, a Trusted Node, a compliance function and a relay ([perimeters.md](perimeters.md)). Application
+payloads are not covered: bruce-db never reads them, and their schemas are the applications' own (records.md Section 9).
+
+The schema is the definition the code is to be generated from, by bruce-graphql from the schema alone, with no query;
+until that generator handles everything here this document is the schema's home, and when it does the schema moves to a
+file of its own and this document keeps the examples and the prose. Where this document and the prose documents differ,
+the prose is the newer until the schema is reconciled, which Section 8 lists.
+
+### 1.2. Conventions
+
+The schema language is GraphQL's, used as a data definition and not as a query language: there is no Query type, and a
+type is a record's shape. The document reads from the parts to the whole: each type is defined before the type which
+holds it, so that nothing is referred to before it has been seen. Every field is non-null unless its description says
+when it is absent; an absent field is left out of the JSON. Names are lowerCamelCase for fields and PascalCase for
+types. Enum values are UPPER_SNAKE_CASE, as GraphQL writes them and as bruce-graphql writes them in JSON, so `"kind":
+"WRITE"` in a record is the `WRITE` value of `AdmissionKind` here. A `BruceId` is a Bruce ID in any text form on the
+wire, held in one fixed-width form in a store (bruce-id.md Section 3.3); Type 0 IDs in the examples are in the Short
+form. Anything signed, a submission or a statement, is carried as one JSON text in a string field with its signature
+beside it, and a payload as a string of bytes (Section 3); the schema gives each text's shape as a type, and the
+examples show the text pretty-printed beside the envelope which carries it. A message on the wire carries `__typename`
+first, naming its type in Section 7, as bruce-graphql tells the types of an interface or union apart. The examples are
+the objects of [example-chat.md](example-chat.md), whose Content Hashes are real. Terms in capitals are defined in the
+[glossary](glossary.md).
+
+## 2. Scalars and shared types
+
+```graphql
+"A Bruce ID in any text form; a store holds one fixed-width form."
+scalar BruceId
+"An instant, RFC 3339 in UTC, with fractional seconds where the source has them."
+scalar Time
+"A calendar date, YYYY-MM-DD."
+scalar Date
+"An ISO 8601 duration, such as P1M or P7D."
+scalar Duration
+"Bytes, written in JSON as Base64."
+scalar Bytes
+"""
+A signed text: the bytes a signer composed as one canonical JSON text and signed, kept exactly as written and never
+serialised again. On the wire and in these examples it is a JSON string. A store holds it in whatever byte-string form
+it has and gives back the same bytes (records.md Section 8). A reader parses it into the type its field names for the
+fields, and hashes or verifies the bytes themselves; the signature over it is always carried beside it, never inside.
+"""
+scalar SignedText @specifiedBy(url: "https://github.com/bruceskingle/bruce-db/blob/main/docs/records.md")
+
+"A signature: the Key which made it, by ID, and its value. The scheme is the Security Context's CipherSuite's."
+type Signature {
+  key: BruceId!
+  value: Bytes!
+}
+
+"The five Permissions, independent of one another (domains.md Section 4.2)."
+enum Permission { READ WRITE ADMIN REPLICATE SERVE }
+
+"What a network endpoint serves: the feed to pull, submissions, or Dossiers."
+enum EndpointService { PULL SUBMIT DOSSIER }
+
+"A network endpoint of a Domain or a Node, and what it serves."
+type Endpoint {
+  url: String!
+  serves: [EndpointService!]!
+}
+```
+
+```json
+{
+  "key": "Z-J70-000-008",
+  "value": "Lk3fWq9pZr…"
+}
+```
+
+```json
+{
+  "url": "https://aa.example/bruce-db",
+  "serves": [
+    "PULL",
+    "SUBMIT",
+    "DOSSIER"
+  ]
+}
+```
+
+## 3. The record, from the inside out
+
+Every record a store holds is a Version with its metadata (records.md Section 3). The Version holds what the Author
+composed and signed and the identifiers the Trusted Node assigned; the metadata holds the Notarisations the record has
+gathered, each a statement a Notary composed and signed, carrying the reviewer's signed statement where there was a
+review. Everything signed is carried as a `SignedText` (Section 2), one text in a field which is a string on the wire,
+with its signature beside it, never inside it: the signer composes the text once, in canonical form, and signs its
+bytes; a verifier hashes or verifies the bytes it finds in the field, and nothing is ever serialised again to check
+anything (records.md Section 3.1). A reader parses the text into its type for the fields. This section defines each text
+and its envelope in the order they are made: the submission, the review, the Notarisation, the Version, and the record
+as stored.
+
+### 3.1. The submission
+
+The Author's Client composes a `Submission` as one canonical JSON text and signs its bytes. The payload inside it is a
+string holding the bytes the Author wrote, never JSON embedded in the submission, so that the bytes a reader hands to an
+application, or decrypts, are the bytes in the record, with no canonicalisation of application JSON anywhere, and so
+that a clear and an encrypted payload have one shape, which no store parses or normalises. The cost, that a store can
+never index a field inside a payload, is bruce-db's position anyway: Sequences and Sets are the indexes.
+
+```graphql
+"What the Author's Client composed and signed: the shape of the submission text."
+type Submission {
+  sequence: BruceId!
+  securityContext: BruceId!
+  author: BruceId!
+  """
+  The installation which executed the write when not the Author itself, for audit; it holds a Delegation and signs
+  where the Author did not (domains.md Section 3.4).
+  """
+  actor: BruceId
+  "Present for a later Version of a made Object, or any Version of an observed or a compound Object; absent otherwise."
+  objectId: BruceId
+  "Absolute IDs of the Versions this one was made from; empty for a first Version."
+  predecessors: [BruceId!]!
+  versionTime: Time!
+  "What the payload's bytes are: a media type, such as application/json."
+  contentType: String!
+  "The payload as the Author wrote it: the text itself in a clear SC; Base64 of the ciphertext in an encrypted one."
+  payload: String!
+  "In an encrypted SC: the period of the SC's Chain whose key encrypted the payload, and the nonce."
+  keyPeriod: Int
+  nonce: Bytes
+}
+```
+
+Alice's submission text, in a clear Security Context (example-chat.md Section 2):
+
+```json
+{
+  "sequence": "Z-J70-000-007",
+  "securityContext": "Z-J70-000-006",
+  "author": "Z-J70-000-001",
+  "actor": "Z-J70-000-004",
+  "predecessors": [],
+  "versionTime": "2026-12-04T09:15:30Z",
+  "contentType": "application/json",
+  "payload": "{\"schema\":\"Z-J70-000-00B\",\"text\":\"Hi Bob, are you free at 3?\"}"
+}
+```
+
+### 3.2. The review
+
+Where the Security Context is under Review (domains.md Section 5), the compliance function reads the submission and
+composes a `ReviewStatement` naming it by its Content Hash, the Type 4 or other Hash ID of the submission text's bytes
+(records.md Section 2.5), and signs the statement's bytes with its own Key. The `Review` is the statement text with the
+signature beside it (perimeters.md Section 5).
+
+```graphql
+enum Decision { ACCEPT REJECT }
+
+"The shape of a Review's statement text."
+type ReviewStatement {
+  "The Content Hash of the submission reviewed."
+  contentHash: BruceId!
+  reviewer: BruceId!
+  decision: Decision!
+  reason: String
+}
+
+"A compliance function's decision: a ReviewStatement as one JSON text, with the function's signature over its bytes."
+type Review {
+  "A ReviewStatement as the reviewer composed it; the bytes its signature covers."
+  statement: SignedText!
+  signature: Signature!
+}
+```
+
+The compliance function's statement text, and the Review which carries it (example-chat.md Section 3):
+
+```json
+{
+  "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+  "reviewer": "Z-J70-000-005",
+  "decision": "ACCEPT"
+}
+```
+
+```json
+{
+  "statement": "{\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"reviewer\":\"Z-J70-000-005\",\"decision\":\"ACCEPT\"}",
+  "signature": {
+    "key": "Z-J70-000-00D",
+    "value": "Tq8wNc2vHd…"
+  }
+}
+```
+
+### 3.3. The Notarisation
+
+A Trusted Node which admits a record composes a `NotaryStatement`: who it is, when, the Version's identifiers, the
+submission's Content Hash, which binds the statement to the submission's bytes, what it admitted, and the signature of
+the Notarisation before it where the record came from another Domain, so that the chain is by value. The Node signs the
+statement's bytes with its own Key; the `Notarisation` is the text with the signature beside it (records.md Section 4).
+On a write under Review the statement carries the `Review` exactly as the reviewer signed it, a text with its signature,
+so that one Notarisation holds two envelopes, one inside the other.
+
+```graphql
+enum AdmissionKind { WRITE TRANSFER }
+
+"What a Notary admitted: a write by an Author, or a transfer under a Peering."
+type Admitted {
+  kind: AdmissionKind!
+  "On a write: the Author."
+  author: BruceId
+  "On a write under Review: the reviewer's signed decision (perimeters.md Section 5)."
+  review: Review
+  "On a transfer: the Peering, the Domain it came from, and the routes the Shards took."
+  peering: BruceId
+  from: BruceId
+  routes: [Int!]
+}
+
+"The shape of a Notarisation's statement text."
+type NotaryStatement {
+  notary: BruceId!
+  domain: BruceId!
+  time: Time!
+  "The Version's identifiers: assigned by this Notary on a write, confirmed by it on a transfer."
+  absoluteId: BruceId!
+  objectId: BruceId!
+  "The Content Hash of the submission, binding the statement to the Version's bytes."
+  contentHash: BruceId!
+  admitted: Admitted!
+  """
+  The signature before this one in the chain, so that the chain is by value: the previous Notarisation's, or the
+  Author's for the first Notarisation of a record its own Node admitted without one (records.md Section 4.2); absent
+  for the first Notarisation of a record submitted to a Node by another Author.
+  """
+  previous: Bytes
+}
+
+"A Trusted Node's statement that it admitted the record, as a text it composed, with its signature over that text."
+type Notarisation {
+  "A NotaryStatement as the Notary composed it; the bytes its signature covers."
+  statement: SignedText!
+  "The Notary's signature over the statement's bytes."
+  signature: Signature!
+}
+```
+
+AA's Node's statement text, the Review within it, and the Notarisation which carries it (example-chat.md Section 4):
+
+```json
+{
+  "notary": "Z-J70-000-002",
+  "domain": "Z-J70-000-000",
+  "time": "2026-12-04T09:15:31.204Z",
+  "absoluteId": "10000000000000000ZJ7000000200000000000000000000000CR7",
+  "objectId": "10000000000000000ZJ7000000200000000000000000000000CR7",
+  "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+  "admitted": {
+    "kind": "WRITE",
+    "author": "Z-J70-000-001",
+    "review": {
+      "statement": "{\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"reviewer\":\"Z-J70-000-005\",\"decision\":\"ACCEPT\"}",
+      "signature": {
+        "key": "Z-J70-000-00D",
+        "value": "Tq8wNc2vHd…"
+      }
+    }
+  }
+}
+```
+
+```json
+{
+  "statement": "{\"notary\":\"Z-J70-000-002\",\"domain\":\"Z-J70-000-000\",\"time\":\"2026-12-04T09:15:31.204Z\",\"absoluteId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"objectId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"admitted\":{\"kind\":\"WRITE\",\"author\":\"Z-J70-000-001\",\"review\":{\"statement\":\"{\\\"contentHash\\\":\\\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\",\"signature\":{\"key\":\"Z-J70-000-00D\",\"value\":\"Tq8wNc2vHd…\"}}}}",
+  "signature": {
+    "key": "Z-J70-000-00F",
+    "value": "9hR2Km5xBt…"
+  }
+}
+```
+
+### 3.4. The Version
+
+The `Version` is the record's value: the submission text and the Author's signature as submitted, plus the identifiers
+the Trusted Node assigned. It is immutable and identical on every copy (records.md Section 3.3).
+
+```graphql
+"The value: identical on every copy."
+type Version {
+  absoluteId: BruceId!
+  objectId: BruceId!
+  "The Submission as the Author composed it; the bytes the Author's signature and the Content Hash cover."
+  submission: SignedText!
+  "The Author's signature over the submission's bytes."
+  signature: Signature!
+}
+```
+
+```json
+{
+  "absoluteId": "10000000000000000ZJ7000000200000000000000000000000CR7",
+  "objectId": "10000000000000000ZJ7000000200000000000000000000000CR7",
+  "submission": "{\"sequence\":\"Z-J70-000-007\",\"securityContext\":\"Z-J70-000-006\",\"author\":\"Z-J70-000-001\",\"actor\":\"Z-J70-000-004\",\"predecessors\":[],\"versionTime\":\"2026-12-04T09:15:30Z\",\"contentType\":\"application/json\",\"payload\":\"{\\\"schema\\\":\\\"Z-J70-000-00B\\\",\\\"text\\\":\\\"Hi Bob, are you free at 3?\\\"}\"}",
+  "signature": {
+    "key": "Z-J70-000-008",
+    "value": "Lk3fWq9pZr…"
+  }
+}
+```
+
+### 3.5. Metadata and the stored record
+
+The `Metadata` is what the store keeps beside the value and may add to as the record travels: the Content Hash, the Node
+through which the record came, and the Notarisations, one per Perimeter crossed, in order, never removed. The
+`StoredRecord` is the two together under the keys the store finds them by (records.md Section 8).
+
+```graphql
+"What the store keeps beside the value, and may add to as the record travels."
+type Metadata {
+  "The Hash ID of the submission text's bytes, of the Type the CipherSuite names (records.md Section 2.5)."
+  contentHash: BruceId!
+  "The Node through which the record came, by its Principal's ID: its Lane."
+  nodeId: BruceId!
+  """
+  One per Perimeter crossed, in order, never removed; empty for a record a Trusted Node wrote as its own Author and
+  which has not yet crossed one (records.md Section 4.2).
+  """
+  notarisations: [Notarisation!]!
+}
+
+"A record as stored: its keys, its immutable value and the metadata the store keeps beside it."
+type StoredRecord {
+  "<Domain of origin>/<Kind>/<Sequence ID> (records.md Section 8)."
+  hashKey: String!
+  "The Version Time, then the Absolute ID."
+  sortKey: String!
+  value: Version!
+  metadata: Metadata!
+}
+```
+
+Alice's message as stored in AA, every member shown (example-chat.md Section 4):
+
+```json
+{
+  "hashKey": "00000000000000000ZJ70000000/data/00000000000000000ZJ70000007",
+  "sortKey": "2026-12-04T09:15:30Z/10000000000000000ZJ7000000200000000000000000000000CR7",
+  "value": {
+    "absoluteId": "10000000000000000ZJ7000000200000000000000000000000CR7",
+    "objectId": "10000000000000000ZJ7000000200000000000000000000000CR7",
+    "submission": "{\"sequence\":\"Z-J70-000-007\",\"securityContext\":\"Z-J70-000-006\",\"author\":\"Z-J70-000-001\",\"actor\":\"Z-J70-000-004\",\"predecessors\":[],\"versionTime\":\"2026-12-04T09:15:30Z\",\"contentType\":\"application/json\",\"payload\":\"{\\\"schema\\\":\\\"Z-J70-000-00B\\\",\\\"text\\\":\\\"Hi Bob, are you free at 3?\\\"}\"}",
+    "signature": {
+      "key": "Z-J70-000-008",
+      "value": "Lk3fWq9pZr…"
+    }
+  },
+  "metadata": {
+    "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+    "nodeId": "Z-J70-000-002",
+    "notarisations": [
+      {
+        "statement": "{\"notary\":\"Z-J70-000-002\",\"domain\":\"Z-J70-000-000\",\"time\":\"2026-12-04T09:15:31.204Z\",\"absoluteId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"objectId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"admitted\":{\"kind\":\"WRITE\",\"author\":\"Z-J70-000-001\",\"review\":{\"statement\":\"{\\\"contentHash\\\":\\\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\",\"signature\":{\"key\":\"Z-J70-000-00D\",\"value\":\"Tq8wNc2vHd…\"}}}}",
+        "signature": {
+          "key": "Z-J70-000-00F",
+          "value": "9hR2Km5xBt…"
+        }
+      }
+    ]
+  }
+}
+```
+
+### 3.6. Payloads within records
+
+A System Entity's record is a Version like any other, in a System Sequence of its Security Context: the types of
+Sections 4 to 6 are the shapes of the JSON its payload carries. A device's sample is a Version in an Application
+Sequence whose payload is the application's. Where a System Entity's record itself carries a part which is an
+application's, the Descriptor's application part (Section 4.8), that part is carried as a `Payload`, with the same
+fields a Submission carries its own in.
+
+```graphql
+"""
+A payload carried inside a record, as a Submission carries its own (Section 3.1): bytes bruce-db never reads, encrypted
+in an encrypted SC under the key of a period of the SC's Chain, which a member holds through a SecurityContextMemberKey
+(Section 4.4).
+"""
+type Payload {
+  "What the bytes are: a media type, such as application/json."
+  contentType: String!
+  "The bytes as their author wrote them: the text itself in a clear SC; Base64 of the ciphertext in an encrypted one."
+  bytes: String!
+  "In an encrypted SC: the period of the SC's Chain whose key encrypted the bytes, and the nonce."
+  keyPeriod: Int
+  nonce: Bytes
+}
+```
+
+```json
+{
+  "contentType": "application/json",
+  "bytes": "{\"about\":\"chat\",\"schema\":\"Z-J70-000-00B\"}"
+}
+```
+
+## 4. System Entities
+
+### 4.1. Domain
+
+```graphql
+"The Domain's record (domains.md Section 2.3). Its ID is its Block's first ID."
+type Domain {
+  id: BruceId!
+  "Display name, self-issued."
+  name: String
+  "The Blocks the Domain holds, as Prefixes in Canonical characters; one unless a Reservation was used up."
+  blocks: [String!]!
+  "The Root SC, an ordinary SecurityContext (Section 4.4) whose CipherSuite this record follows; the Block's third ID."
+  rootSecurityContext: BruceId!
+  endpoints: [Endpoint!]!
+}
+```
+
+```json
+{
+  "id": "Z-J70-000-000",
+  "name": "Alice's household",
+  "blocks": [
+    "0000000000000000ZJ70000"
+  ],
+  "rootSecurityContext": "Z-J70-000-003",
+  "endpoints": [
+    {
+      "url": "https://aa.example/bruce-db",
+      "serves": [
+        "PULL",
+        "SUBMIT",
+        "DOSSIER"
+      ]
+    }
+  ]
+}
+```
+
+The Domain record names its Root SC and the Root SC's record names its Domain, each by an allocated ID, so neither is
+written first by necessity; Founding allocates both IDs before it writes either record (domains.md Section 2.4).
+
+### 4.2. Principal and Key
+
+```graphql
+enum PrincipalType { USER SYSTEM }
+
+"An actor the Domain knows (domains.md Section 3.1). Its record is its own SC's record."
+type Principal {
+  id: BruceId!
+  domain: BruceId!
+  type: PrincipalType!
+  name: String
+  "What sort of system Principal, said of it and not part of its type: device, installation, service."
+  description: String
+  "Present once revoked, with the Notary's time of the revocation."
+  revoked: Time
+}
+
+enum KeyStatus { CURRENT RETIRED REVOKED }
+
+"A signing key pair of a Principal, in the Principal's SC (domains.md Section 3.2)."
+type Key {
+  id: BruceId!
+  principal: BruceId!
+  publicKey: Bytes!
+  status: KeyStatus!
+  "The Key this one replaced; the roll is signed by it. Absent for the first Key."
+  rolledFrom: BruceId
+}
+```
+
+Alice, her phone, and her current Key:
+
+```json
+{
+  "id": "Z-J70-000-001",
+  "domain": "Z-J70-000-000",
+  "type": "USER",
+  "name": "Alice"
+}
+```
+
+```json
+{
+  "id": "Z-J70-000-004",
+  "domain": "Z-J70-000-000",
+  "type": "SYSTEM",
+  "name": "Alice's phone",
+  "description": "installation"
+}
+```
+
+```json
+{
+  "id": "Z-J70-000-008",
+  "principal": "Z-J70-000-001",
+  "publicKey": "MCowBQYDK2VwAyEA…",
+  "status": "CURRENT"
+}
+```
+
+### 4.3. Delegation
+
+```graphql
+"""
+A Subject's permission for an Actor to act for it when the Subject is absent, in the Subject's SC, signed by it
+(domains.md Section 3.4).
+"""
+"A Subject's permission to an Actor (domains.md Section 3.4). Its Object ID is the Compound ID of (subject, actor)."
+type Delegation {
+  subject: BruceId!
+  actor: BruceId!
+  "Never ADMIN."
+  permissions: [Permission!]!
+  "The SCs it covers; empty means every SC the Subject is in."
+  securityContexts: [BruceId!]!
+  "Present once revoked."
+  revoked: Time
+}
+```
+
+Alice's Delegation to her phone, used when it acts while she is away:
+
+```json
+{
+  "subject": "Z-J70-000-001",
+  "actor": "Z-J70-000-004",
+  "permissions": [
+    "READ",
+    "WRITE"
+  ],
+  "securityContexts": []
+}
+```
+
+### 4.4. Security Context, Membership and Edge
+
+```graphql
+"A Security Context's record (domains.md Section 4.1); the Root SC's is one of these (Section 2.3)."
+type SecurityContext {
+  id: BruceId!
+  domain: BruceId!
+  name: String
+  cipherSuite: String!
+  "Whether payloads in it are encrypted, under the keys of its Chain. Fixed when the SC is made, never changed."
+  encrypted: Boolean!
+}
+
+enum MemberKind { PRINCIPAL SECURITY_CONTEXT }
+enum MembershipStatus { ACTIVE REMOVED }
+
+"""
+A member of an SC with Permissions; an Edge when the member is an SC (domains.md Sections 4.3 and 4.4). Its Object ID
+is the Compound ID of (securityContext, member); each change is a new Version.
+"""
+type Membership {
+  securityContext: BruceId!
+  member: BruceId!
+  memberKind: MemberKind!
+  "The member's Domain when it is a Foreign Member; absent for a member of this Domain."
+  memberDomain: BruceId
+  permissions: [Permission!]!
+  status: MembershipStatus!
+}
+
+"""
+The SC's key for one period, wrapped for one member under one of the member's Keys, by which the member reads the SC's
+payloads of that period and, the Chain running forward, of the periods after it. Written by an Admin's Client when the
+Membership is granted and at each rotation, removed with the Membership (domains.md Section 4.7). Periods are numbered
+within the SC from 1 and never reused, so the period alone names the key. Its Object ID is the Compound ID of
+(securityContext, member): one Object per member, each period's wrap a new Version. foundations.md Section 8.6 calls
+this a Key Grant; the Protection document specifies the Chain.
+"""
+type SecurityContextMemberKey {
+  securityContext: BruceId!
+  "The member: a Principal, or an SC which holds a wrapping key pair of its own."
+  member: BruceId!
+  "The member's Key the wrap is under."
+  wrappingKey: BruceId!
+  period: Int!
+  wrapped: Bytes!
+}
+```
+
+AA's Root SC, a clear one, whose CipherSuite the Domain's own records follow; the chat's Security Context, a clear one;
+and AA's oversight Security Context, an encrypted one:
+
+```json
+{
+  "id": "Z-J70-000-003",
+  "domain": "Z-J70-000-000",
+  "name": "Root",
+  "cipherSuite": "suite-1",
+  "encrypted": false
+}
+```
+
+```json
+{
+  "id": "Z-J70-000-006",
+  "domain": "Z-J70-000-000",
+  "name": "Chat with Bob",
+  "cipherSuite": "suite-1",
+  "encrypted": false
+}
+```
+
+```json
+{
+  "id": "Z-J70-000-00M",
+  "domain": "Z-J70-000-000",
+  "name": "Oversight",
+  "cipherSuite": "suite-1",
+  "encrypted": true
+}
+```
+
+Bob's Membership in the chat, a Foreign Member, and the Edge by which AA's oversight Security Context reads it:
+
+```json
+{
+  "securityContext": "Z-J70-000-006",
+  "member": "ZM-XZ2-3N2-C00-000-000-000-000-002",
+  "memberKind": "PRINCIPAL",
+  "memberDomain": "ZM-XZ2-3N2-C00-000-000-000-000-001",
+  "permissions": [
+    "READ",
+    "WRITE"
+  ],
+  "status": "ACTIVE"
+}
+```
+
+```json
+{
+  "securityContext": "Z-J70-000-006",
+  "member": "Z-J70-000-00M",
+  "memberKind": "SECURITY_CONTEXT",
+  "permissions": [
+    "READ"
+  ],
+  "status": "ACTIVE"
+}
+```
+
+Alice's SecurityContextMemberKey for the oversight Security Context, under which she reads its first period onwards:
+
+```json
+{
+  "securityContext": "Z-J70-000-00M",
+  "member": "Z-J70-000-001",
+  "wrappingKey": "Z-J70-000-008",
+  "period": 1,
+  "wrapped": "Yk2pFh6tNb…"
+}
+```
+
+### 4.5. Policy and Binding
+
+```graphql
+"The forms the code knows; a Policy with none is a label."
+enum PolicyForm { DISCRETION THRESHOLD CHINESE_WALL FOREIGN_MEMBERS RETENTION REVIEW }
+
+"A named rule with a well-known ID (domains.md Section 5); bruce-db's are in the Registry Domain."
+type Policy {
+  id: BruceId!
+  name: String!
+  description: String!
+  "The form the code knows, when bruce-db implements the Policy; absent for a label."
+  form: PolicyForm
+}
+
+type DiscretionParameters {
+  deciders: [BruceId!]!
+  "The sort of decision, as the publisher names it: allocation, for the Registry."
+  decision: String!
+}
+
+"The set approvals come from: the Owners, or the members of an SC holding a Permission."
+type ApproverSet {
+  owners: Boolean
+  securityContext: BruceId
+  permission: Permission
+}
+
+type ThresholdParameters {
+  "The sort of action: deleteDomain, ejectOwner, grantRead, or an application's."
+  action: String!
+  set: ApproverSet!
+  count: Int!
+}
+
+type ChineseWallParameters {
+  left: [BruceId!]!
+  right: [BruceId!]!
+}
+
+"Allowed or forbidden for the SC and the SCs under it; the nearest Binding governs (domains.md Section 5)."
+type ForeignMembersParameters {
+  securityContext: BruceId!
+  allowed: Boolean!
+}
+
+type RetentionParameters {
+  securityContext: BruceId!
+  period: Duration!
+}
+
+type ReviewParameters {
+  securityContext: BruceId!
+  reviewer: BruceId!
+}
+
+union BindingParameters =
+    DiscretionParameters
+  | ThresholdParameters
+  | ChineseWallParameters
+  | ForeignMembersParameters
+  | RetentionParameters
+  | ReviewParameters
+
+"A Domain's application of a Policy, in the Root SC or in the SC it alone concerns."
+type Binding {
+  id: BruceId!
+  policy: BruceId!
+  "A Node which does not know the Policy must refuse to serve the Domain."
+  critical: Boolean!
+  "The parameters the Policy's form takes; for a label, whatever its publisher defined, or nothing."
+  parameters: BindingParameters
+  "What is needed to change this Binding: a Threshold Binding's ID, or absent for any Owner acting alone."
+  changeRequires: BruceId
+}
+```
+
+The Discretion Policy as published, and the Registry's Binding of it; then AA's Review Binding for the chat:
+
+```json
+{
+  "id": "1-000-001-000",
+  "name": "Discretion",
+  "description": "A decision is made because one of the named Principals said so.",
+  "form": "DISCRETION"
+}
+```
+
+```json
+{
+  "id": "1-000-000-00A",
+  "policy": "1-000-001-000",
+  "critical": true,
+  "parameters": {
+    "deciders": [
+      "1-000-000-001"
+    ],
+    "decision": "allocation"
+  }
+}
+```
+
+```json
+{
+  "id": "Z-J70-000-00N",
+  "policy": "1-000-001-005",
+  "critical": true,
+  "parameters": {
+    "securityContext": "Z-J70-000-006",
+    "reviewer": "Z-J70-000-005"
+  }
+}
+```
+
+### 4.6. Node
+
+```graphql
+"A Node of the Domain, in the Domain's Nodes index (domains.md Section 6)."
+"A Trusted Node's record (domains.md Section 2.1). Its Object ID is the Compound ID of (domain, principal)."
+type Node {
+  domain: BruceId!
+  "The Principal whose Keys sign its records."
+  principal: BruceId!
+  "The sub-Block it issues from, as a Prefix; widened by a new Version."
+  subBlock: String!
+  "The store's generation, which changes on a restore from backup (bruce-id.md Section 8)."
+  generation: Int!
+  endpoints: [Endpoint!]!
+}
+```
+
+```json
+{
+  "domain": "Z-J70-000-000",
+  "principal": "Z-J70-000-002",
+  "subBlock": "0000000000000000ZJ70000",
+  "generation": 1,
+  "endpoints": [
+    {
+      "url": "https://aa.example/bruce-db",
+      "serves": [
+        "PULL",
+        "SUBMIT"
+      ]
+    }
+  ]
+}
+```
+
+### 4.7. Peering and Pool
+
+```graphql
+enum PeeringDirection { SEND RECEIVE BOTH }
+enum PeeringStatus { PROPOSED ACTIVE SUSPENDED ENDED }
+
+"On the receiving side: the SC which must hold a Permission, through an Edge, in every SC shared."
+type Oversight {
+  securityContext: BruceId!
+  requires: Permission!
+}
+
+"""
+The split across routes: n Shards, one per route, any k of which reconstruct the record, while fewer than t reveal
+nothing of it. n = k = t = 1 is one route and no split: the record travels whole.
+"""
+type Sharding {
+  n: Int!
+  k: Int!
+  t: Int!
+}
+
+"Where this Domain's Trusted Nodes pull from: a relay per Shard, or the peer's endpoint for a direct pull."
+type Route {
+  shard: Int!
+  url: String!
+}
+
+"One Domain's record of a Peering (peering.md Section 2.1). Its Object ID is the Compound ID of (domain, peer)."
+type Peering {
+  "This Domain, the record's holder."
+  domain: BruceId!
+  peer: BruceId!
+  "The roots of what is exchanged; the SCs under them are covered too."
+  securityContexts: [BruceId!]!
+  direction: PeeringDirection!
+  "On the receiving side: the SC which must hold Read, through an Edge, in every SC shared."
+  oversight: Oversight
+  """
+  Present where the hops carry Shared Secret protection as well as the signatures every record has: the pool record
+  (peering.md Section 4). A Peering without a pool tags nothing.
+  """
+  pool: BruceId
+  "How the record is split across the routes; shards 1, reconstruct from 1, reveal nothing below 1 means not at all."
+  sharding: Sharding!
+  routes: [Route!]!
+  status: PeeringStatus!
+}
+
+"A pool of pre-shared key material, named and accounted for; the material itself is never a record."
+type Pool {
+  id: BruceId!
+  peering: BruceId!
+  "Bytes in the pool."
+  size: Int!
+  "Bytes consumed by this Domain so far; persisted before each tag is sent."
+  consumed: Int!
+  "How the material was exchanged and what produced it."
+  provenance: String!
+}
+```
+
+BB's record of the Peering with AA (example-chat.md Section 5), and its pool:
+
+```json
+{
+  "domain": "ZM-XZ2-3N2-C00-000-000-000-000-001",
+  "peer": "Z-J70-000-000",
+  "securityContexts": [
+    "Z-J70-000-006"
+  ],
+  "direction": "BOTH",
+  "oversight": {
+    "securityContext": "ZM-XZ2-3N2-C00-000-000-000-000-005",
+    "requires": "READ"
+  },
+  "pool": "ZM-XZ2-3N2-C00-000-000-000-000-006",
+  "sharding": {
+    "n": 2,
+    "k": 2,
+    "t": 1
+  },
+  "routes": [
+    {
+      "shard": 1,
+      "url": "https://relay.provider-one.example/00000000000000000ZJ70000000"
+    },
+    {
+      "shard": 2,
+      "url": "https://relay.provider-two.example/00000000000000000ZJ70000000"
+    }
+  ],
+  "status": "ACTIVE"
+}
+```
+
+```json
+{
+  "id": "ZM-XZ2-3N2-C00-000-000-000-000-006",
+  "peering": "ZM-XZ2-3N2-C00-000-000-000-000-004",
+  "size": 1048576,
+  "consumed": 204816,
+  "provenance": "exchanged in person, 2026-11-20; hardware source"
+}
+```
+
+### 4.8. Descriptor
+
+```graphql
+enum SequenceType { VERSION APPLICATION }
+enum DataSetType { SINGLE_RECORD LIST ORDERED_LIST MONTHLY MONTHLY_FIXED_SLOT MULTI_QUERY }
+enum ObjectIdentification { MADE OBSERVED }
+enum ConflictResolutionPolicy { ORDERED KEEP_ALL }
+
+"A Sequence's first record, at sort key - (records.md Section 5.4). The Sequence's ID is its Absolute ID."
+type Descriptor {
+  securityContext: BruceId!
+  sequenceType: SequenceType!
+  "Absent for a Version Sequence."
+  dataSetType: DataSetType
+  identification: ObjectIdentification!
+  conflictResolution: ConflictResolutionPolicy!
+  "Present for an Owned Sequence."
+  owningPrincipal: BruceId
+  "Present for a Proposals Sequence: the Owned Sequence it proposes to."
+  proposesTo: BruceId
+  "The application's part, what the Sequence is about and its schema, carried as a payload is (Section 3.6)."
+  application: Payload
+}
+```
+
+The chat Sequence's Descriptor:
+
+```json
+{
+  "securityContext": "Z-J70-000-006",
+  "sequenceType": "APPLICATION",
+  "dataSetType": "ORDERED_LIST",
+  "identification": "MADE",
+  "conflictResolution": "ORDERED",
+  "application": {
+    "contentType": "application/json",
+    "bytes": "{\"about\":\"chat\",\"schema\":\"Z-J70-000-00B\"}"
+  }
+}
+```
+
+## 5. The Registry's records
+
+```graphql
+enum AllocationStatus { ALLOCATED RESERVED RETIRED PRIVATE_NOTICE }
+
+"An Allocation, a Version in the Registry's Allocations Sequence (bruce-id.md Section 7.1)."
+type Allocation {
+  blockPrefix: String!
+  "The Reservation's Prefix; equal to blockPrefix if none."
+  reservation: String!
+  "A display name for the Block's Holder."
+  name: String
+  status: AllocationStatus!
+  allocated: Date!
+  "Present once retired."
+  retired: Date
+  "The Principal whose decision this Version records."
+  issuedBy: BruceId!
+  "The Policy under which it was decided."
+  policy: BruceId!
+  note: String
+}
+
+"One verification of a Block's contact address."
+type Verification {
+  time: Time!
+  "What the code sent to the address proved: a new Block, a widening, a change of address."
+  purpose: String!
+}
+
+"A Block's contact, in the encrypted Contacts SC."
+type Contact {
+  blockPrefix: String!
+  address: String!
+  verifications: [Verification!]!
+}
+```
+
+```json
+{
+  "blockPrefix": "1J700000000000000000000",
+  "reservation": "1J700000000000000000",
+  "name": "Alice's household",
+  "status": "ALLOCATED",
+  "allocated": "2026-12-05",
+  "issuedBy": "1-000-000-001",
+  "policy": "1-000-001-000"
+}
+```
+
+```json
+{
+  "blockPrefix": "1J700000000000000000000",
+  "address": "bruce-id@example.com",
+  "verifications": [
+    {
+      "time": "2026-12-05T10:02:11Z",
+      "purpose": "new Block"
+    }
+  ]
+}
+```
+
+## 6. The Peering Security Context's messages
+
+```graphql
+enum AnnouncementKind { SEEKING HELD }
+
+"An announcement about a Block or Private Prefix (peering.md Section 6)."
+type Announcement {
+  kind: AnnouncementKind!
+  prefix: String!
+}
+
+"The peer's answer to an announcement."
+type Answer {
+  prefix: String!
+  accepted: Boolean!
+  reason: String
+}
+
+"A Transfer this Domain refused."
+type Refused {
+  absoluteId: BruceId!
+  "The check which failed, as perimeters.md Section 4.2 numbers them."
+  check: String!
+}
+
+"A change of routes or Sharding, effective from a sequence number of the Peering's feed."
+type RoutesChange {
+  routes: [Route!]!
+  sharding: Sharding
+  from: Int!
+}
+
+"Suspension, resumption or ending."
+type StatusChange {
+  status: PeeringStatus!
+  reason: String
+}
+```
+
+```json
+{
+  "kind": "SEEKING",
+  "prefix": "ZMXZ23N2D"
+}
+```
+
+```json
+{
+  "prefix": "ZMXZ23N2D",
+  "accepted": false,
+  "reason": "within a Prefix held by another peer"
+}
+```
+
+## 7. Messages on the wire
+
+The messages between a Client and a Trusted Node, between a Trusted Node and a compliance function, and between a
+Trusted Node and a relay, are never stored. Each is one of the `Message` union and carries `__typename` first, naming
+its type, so that a reader of example-chat.md can find it here. The compliance function's answer is a `Review` (Section
+3.2), sent as a message.
+
+```graphql
+"A Client's submission (perimeters.md Section 4.1): the submission text and the Author's signature over its bytes."
+type Submit {
+  contentHash: BruceId!
+  submission: SignedText!
+  signature: Signature!
+}
+
+"The Trusted Node's answer on admission: the identifiers it assigned and its Notarisation."
+type Accepted {
+  contentHash: BruceId!
+  absoluteId: BruceId!
+  objectId: BruceId!
+  notarisation: Notarisation!
+}
+
+"The Trusted Node's answer on refusal: the check which failed, or what the reviewer said."
+type Rejected {
+  contentHash: BruceId!
+  reason: String!
+}
+
+"The Trusted Node's request to the compliance function (perimeters.md Section 5): the submission as submitted."
+type ReviewRequest {
+  contentHash: BruceId!
+  domain: BruceId!
+  securityContext: BruceId!
+  submission: SignedText!
+  signature: Signature!
+}
+
+"A pull from a relay or a peer: everything in the Peering's feed after a sequence number."
+type Changes {
+  peering: BruceId!
+  after: Int!
+  limit: Int!
+}
+
+"A Wegman-Carter tag: which pool, the offset of the material used, which is never reused, and the code itself."
+type Tag {
+  pool: BruceId!
+  poolOffset: Int!
+  value: Bytes!
+}
+
+"One Shard of a record, as written to a relay (peering.md Section 5, example-chat.md Section 6)."
+type Shard {
+  peering: BruceId!
+  "The sequence number in the Peering's feed."
+  sequence: Int!
+  absoluteId: BruceId!
+  index: Int!
+  n: Int!
+  k: Int!
+  t: Int!
+  "The length of the record the Shards reconstruct."
+  length: Int!
+  data: Bytes!
+  "Present where the Peering names a pool."
+  tag: Tag
+}
+
+union Message = Submit | Accepted | Rejected | ReviewRequest | Review | Changes | Shard
+```
+
+The examples are in example-chat.md: `Submit` in Section 2, `ReviewRequest`, `Review` and `Rejected` in Section 3,
+`Accepted` in Section 4, `Shard` in Section 6 and `Changes` in Section 7.
+
+## 8. Changes to make in the prose, and open decisions
+
+- [x] **The Notarisation's review** is one `review`, a Review with the reviewer's signature, as perimeters.md Section
+  5 requires; example-chat.md and records.md Section 4.2 follow.
+- [x] **Signed texts.** The Version's `submission`, the Notarisation's `statement` and the Review's `statement` are
+  strings holding one canonical JSON text each, signed over their bytes, with the signature beside them; the
+  Notarisation's `assigned` became the statement's `absoluteId` and `objectId`, and the chain is by the `previous`
+  signature. records.md Sections 2.5, 3.1 and 4.3, perimeters.md Sections 4.1, 5 and 6.1 and example-chat.md follow.
+  bruce-graphql therefore needs no copy of a record's received text.
+- [x] **Enum values** are UPPER_SNAKE_CASE, as GraphQL and bruce-graphql write them; the examples follow.
+- [x] **Messages name their type** with `__typename`, as the types of a union; the former `message` member is gone.
+- [x] **`SignedText`** is the scalar of the three signed texts and of the messages which carry a submission; its
+  storage, inline, detached or as a backend's byte string, is records.md Section 8's.
+- [ ] **A directive on a scalar.** `@specifiedBy` on `SignedText` is standard GraphQL; bruce-graphql's parser has to
+  accept it, or the directive goes.
+- [x] **No Notarisation by the Author's own Node.** A Trusted Node writing as Author does not notarise its own record;
+  `notarisations` is empty until the record crosses a Perimeter, and the first Notary names the Author's signature as
+  `previous` (records.md Section 4.2). example-smart-home.md Section 4 shows and measures such a record.
+- [x] **The Peering's `method`** is gone: signatures are always, and a Peering adds Shared Secret on its hops by naming
+  a `pool`, without which nothing is tagged; `sharding` is always present, 1, 1, 1 meaning no split. example-chat.md
+  Section 5 follows and no longer names a MAC.
+- [x] **The record envelope's `payload`** is a string of the Author's bytes, with `contentType`, `keyPeriod` and `nonce`
+  beside it; no key record is named. example-chat.md follows. records.md Section 2.5's canonical form now covers the
+  envelope only.
+- [ ] **Unions in bruce-graphql.** `BindingParameters` and `Message` are unions, which the records generator does not
+  yet handle; it handles interfaces, told apart by `__typename` in the same way.
+- [ ] **bruce-id.md's Allocation** writes `status` as `allocated` and `private-notice`; it should follow the enum's
+  spelling, `ALLOCATED` and `PRIVATE_NOTICE`.
+- [ ] **CipherSuite as a name or an ID.** `cipherSuite: String!` here; if suites are published in the Registry like
+  Policies, it becomes a `BruceId`.
+- [ ] **SecurityContextMemberKey** replaces foundations.md Section 8.6's Key Grant; the Chain, periods, rotation and the
+  grace margin for a key period at the Perimeter are the Protection document's, and foundations.md's name is to change
+  when it is written.
+- [ ] **Stored records' types.** A message carries `__typename`; a stored record's type is known from its Sequence's
+  Kind. Whether the payload of a System Entity's record should carry `__typename` too, for readers and for
+  bruce-graphql's interfaces, is open.

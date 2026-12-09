@@ -47,8 +47,9 @@ Domain only through a Peering.
 
 The Domain's own ID is a Type 0 ID in its Block, allocated at Founding before anything else. By convention it is the
 Block's first ID, the Prefix followed by zeros, so that the Domain is found from its Block and the Block from the
-Domain; and the Block's second ID, the Prefix followed by zeros and a final `1`, is the founding Owner's Principal
-(Section 2.4). The Registry Domain shows the convention: `1-000-000` and `1-000-001`.
+Domain; the Block's second ID, the Prefix followed by zeros and a final `1`, is the founding Owner's Principal; and
+its third, ending in `2`, is the Root SC (Sections 2.3 and 2.4). The Registry Domain shows the convention:
+`1-000-000-000`, `1-000-000-001` and `1-000-000-002`.
 
 A Domain sub-allocates its Block to its Trusted Nodes, each of which issues IDs from a sub-Block of its own, so that no
 two Nodes of the Domain can issue the same ID without any coordination between them. Which sub-Block each Node holds is
@@ -82,27 +83,30 @@ Running out is rare but real, so the lifecycle of a Block is complete, and every
   and a peer meeting an ID in a range it does not know holds the record and refreshes, as bruce-id.md Section 9.2 says,
   rather than refusing it.
 
-### 2.3. The Domain record
+### 2.3. The Domain record and the Root SC
 
-A Domain is its Root SC: the SC of which every other SC in the Domain is in effect a member, by Rule 1. The Domain's
-record is the Root SC's record, and it states:
+A Domain has a Root SC: the SC of which every other SC in the Domain is in effect a member, by Rule 1. The Root SC is an
+ordinary SC with a record of its own (Section 4.1), listed in the Domain's SCs index like any other, and it names the
+CipherSuite which the Domain's own records follow, the Domain record among them. The Domain's record is a record in the
+Root SC, and it states:
 
 - the Domain's ID and the Block or Blocks it holds;
-- the CipherSuite of the Root SC, which the Domain's own records follow;
+- the Root SC, by ID;
 - the Domain's public endpoints, such as the Replicas through which other Domains reach it under a Peering;
 - the Bindings in force (Section 5), or references to them.
 
-A Domain has no Keys of its own. Its authority is its Admins', and its record is signed, as every record is, by the
-Principal who wrote it: the founder at Founding, and thereafter an Owner, since changing the Root SC's record is Admin
-on the Root SC.
+The Domain record names the Root SC and the Root SC's record names its Domain, each by an ID allocated before either is
+written, so neither has to come first. A Domain has no Keys of its own. Its authority is its Admins', and its record is
+signed, as every record is, by the Principal who wrote it: the founder at Founding, and thereafter an Owner, since
+changing a record in the Root SC is Admin on the Root SC.
 
 ### 2.4. Founding
 
 Founding makes a Domain and its first Owner in one operation, on one Trusted Node: the founder's Keys first, then the
-Domain's ID, the Block's first, then the Domain's record, then the founder's Principal, the Block's second ID, in the
-Domain with its Membership as Admin of the Root SC, and the Node's own record with its sub-Block. The founding Node
-notarises all of it. Every Domain is founded; a copy, a demonstration or a test is founded too, by a throwaway founder
-whose Key is kept with it. There is no unfounded state.
+Domain's ID, the Block's first, and the Root SC's, its third, then the Root SC's record, then the Domain's record naming
+it, then the founder's Principal, the Block's second ID, in the Domain with its Membership as Admin of the Root SC, and
+the Node's own record with its sub-Block. The founding Node notarises all of it. Every Domain is founded; a copy, a
+demonstration or a test is founded too, by a throwaway founder whose Key is kept with it. There is no unfounded state.
 
 ### 2.5. The Rules
 
@@ -158,9 +162,9 @@ bruce-db's: it links nothing of its own accord.
 A Key is a signing key pair belonging to a Principal, recorded in the Principal's SC with its own ID, under the scheme
 the SC's CipherSuite names. A Principal has a current Key and MAY have retired Keys; a Key is rolled when it is replaced
 by a new one, and the record of the roll is signed by the old Key, so that a chain of Keys leads from the Principal's
-first Key to its current one. A signature names the Key which made it by ID, never by its bytes or an algorithm. Under
-Shared Secret security a Principal's Keys play no part in authentication between Domains, which rests on pre-shared
-material; within its own Domain a Principal signs as under Public Key security.
+first Key to its current one. A signature names the Key which made it by ID, never by its bytes or an algorithm. A
+Principal's Keys are how it is authenticated everywhere, in its own Domain and in another's under a Peering (peering.md
+Section 4.1); Shared Secret, where a Peering adds it, protects the hop and replaces no signature.
 
 ### 3.3. The Principal's SC
 
@@ -173,22 +177,27 @@ the Domain, since they would show which SCs the Principal is in and so where a C
 ### 3.4. Actor, Subject and Delegation
 
 An operation is performed by its Actor, the Principal executing it, on behalf of its Subject, the Principal whose
-authority is used. A request names both. When the Subject is present, both sign. When the Subject is away, as when an
-application replicates devices while its user's key file is locked, the Actor alone signs and names a Delegation. A
-device acting for itself is both Actor and Subject.
+authority is used. A request names both. When the Subject is present and acting, as when a person types a message on
+their own phone, the application signs with the Subject's Key and no Delegation is involved: the installation is named
+as Actor beside the Author for the audit trail, since it is what the Perimeter talked to, and nothing rests on it. A
+Delegation is needed only when the Subject is away or did not approve the action itself, as when an application
+replicates devices while its user's key file is locked: then the Actor alone signs, and names a Delegation. A device
+acting for itself is both Actor and Subject.
 
 A Delegation is a record in the Subject's SC, signed by the Subject, which permits a named Actor to act for it with a
 named set of Permissions, which MUST NOT include Admin. It ends when the Subject revokes it or when the Subject's
-Membership in the SC concerned ends, whichever is first. The Author of a Version (records.md Section 3.1) is its
-Subject; the Actor is recorded beside it.
+Membership in the SC concerned ends, whichever is first. Its Object ID is the Compound ID of the Subject and the Actor
+(records.md Section 2.2), so a Subject has one Delegation to each Actor, changed and revoked by new Versions. The Author
+of a Version (records.md Section 3.1) is its Subject; the Actor is recorded beside it.
 
 ### 3.5. Foreign Members
 
 A member of an SC which is a Principal of another Domain is a Foreign Member. Any SC MAY hold one; what is special is
-the member, not the SC, and an SC which must never be shared carries a Binding of No Foreign Members. The Membership
-record names the Principal's ID and its Domain's ID, which the ID itself does not reveal, and is valid only while a
-Peering with that Domain is in force which covers the SC: how the Foreign Member is authenticated, under Public Key by
-its Dossier or under Shared Secret by the Peering's pool, is the Peering's method and is specified there. A Foreign
+the member, not the SC, and whether an SC may hold one is said by a Binding of the Foreign Members Policy (Section 5),
+inherited down the SC tree and allowed where nothing is bound. The Membership record names the Principal's ID and its
+Domain's ID, which the ID itself does not reveal, and is valid only while a Peering with that Domain is in force which
+covers the SC. The Foreign Member is authenticated by its signature, against the Keys its Dossier gives, which the
+Peering specifies (peering.md Section 4.1). A Foreign
 Member's own records stay in its Domain; the holding Domain keeps whatever copies the Peering brings it under the other
 Domain's ID in the hash key, so that a Node tells its own records from copies by the first part of the key.
 
@@ -226,9 +235,10 @@ Replicate-only store the key is the only control.
 A Membership is a record in the SC stating that a Principal, or another SC, is a member of the SC with a set of
 Permissions. It is written by a Principal with Admin in the SC, or by the Perimeter at Founding, and the Perimeter
 writes its reverse entry into the member's own SC in the same transaction, so that neither index is ever behind the
-other. Each change of Membership is a record of its own, so that the history is kept: a removal is a new record, and
-the old one goes only when compacted. The history is the audit trail, and it is what a Chinese Wall reads when "never"
-means ever.
+other. A Membership's Object ID is the Compound ID of the SC and the member (records.md Section 2.2), so there is one
+Membership for each member of an SC, and each change of it is a new Version, the history kept: a removal is a new
+Version, and the old ones go only when compacted. The history is the audit trail, and it is what a Chinese Wall reads
+when "never" means ever.
 
 ### 4.4. Edges
 
@@ -281,6 +291,11 @@ reached the Root SC.
 Principal with Replicate or Serve in an SC also holds, through the Edges, and what a Peering which shares an SC also
 shares. They are found from the parent's own Memberships (Section 3.3 and Section 6), not by a scan.
 
+An Edge is refused at the Perimeter for what it would do beyond the two SCs it joins, as a Membership is: one which
+would breach a Chinese Wall (Section 5), or which would bring an SC under two Peerings with the same peer, since a
+Peering covers the SCs under those it names ([peering.md](peering.md) Section 2.2). The Owner who wants the Edge changes
+the Wall or the Peering's coverage first.
+
 ### 4.5. Evaluating Permissions
 
 Permissions are read, not derived. What a Principal may do in an SC is its own Membership there, plus whatever it holds
@@ -304,7 +319,7 @@ Section 2.1.
 Removing a member takes three protections, in this order:
 
 1. The access control list, enforced by every Trusted Node as soon as the Membership record reaches it.
-2. The member's grants of the SC's keys, which are removed.
+2. The member's SecurityContextMemberKeys, which are removed.
 3. For an encrypted SC, a new key under which everything after the removal is written, which the member never had; the
    Protection document specifies it.
 
@@ -325,12 +340,12 @@ ending. Its contents and messages are specified in [peering.md](peering.md) Sect
 
 A **Policy** is a named rule with an ID, published as a record: the ID, a name, a description for people and, where
 bruce-db implements the rule itself, the form the code knows and the parameters a Binding supplies. bruce-db publishes
-the Policies every Domain may use in the Registry Domain, with IDs `1-001-000` to `1-001-ZZZ` (bruce-id.md Section 6.3);
-anyone MAY publish a Policy of their own in their own Domain, understood by their own code, as an organisation registers
-its own X.509 policy identifiers. What a Policy means is whatever its definition says: a test the Perimeter applies when
-a record is admitted, an action a Node takes at some later time, or only that a person decided, which no code tests. A
-Policy with no form is a label: what it means is in its description and is done by people, as a certificate policy is an
-identifier and a document.
+the Policies every Domain may use in the Registry Domain, with IDs `1-000-001-000` to `1-000-001-ZZZ` (bruce-id.md
+Section 6.3); anyone MAY publish a Policy of their own in their own Domain, understood by their own code, as an
+organisation registers its own X.509 policy identifiers. What a Policy means is whatever its definition says: a test the
+Perimeter applies when a record is admitted, an action a Node takes at some later time, or only that a person decided,
+which no code tests. A Policy with no form is a label: what it means is in its description and is done by people, as a
+certificate policy is an identifier and a document.
 
 A **Binding** is a Domain's application of a Policy: a signed record in the Root SC, or in an SC for what concerns only
 it, naming the Policy's ID and giving its parameters, which SCs, which Principals, how many, which period. Bindings are
@@ -346,27 +361,33 @@ not what people do: a member can always pass on what they have read.
 
 The Policies bruce-db publishes:
 
-- **Discretion, `1-001-000`.** A Binding names the Principals who decide and the sort of decision. It means that a
+- **Discretion, `1-000-001-000`.** A Binding names the Principals who decide and the sort of decision. It means that a
   decision of that sort was made because one of them said so. The code tests nothing of the decision itself; a record of
   that sort is written by one of them, or by a Node under a Delegation from one, and names one of them where it has an
   `issuedBy` field. The Registry decides Allocations under it (bruce-id.md Section 7.1).
-- **Threshold, `1-001-001`.** A Binding names a sort of action, a set, the Owners or the members of an SC with a
+- **Threshold, `1-000-001-001`.** A Binding names a sort of action, a set, the Owners or the members of an SC with a
   Permission, and how many of the set must approve: all Owners to delete the Domain, all the others to eject an Owner,
   two security officers to grant Read in a human resources SC. The Perimeter admits the action's record only when it
   carries that many signatures from the set. An action collects signatures until it meets its threshold, and a record
   with several signatures is one record.
-- **Chinese Wall, `1-001-002`.** A Binding names two sets of SCs. The Perimeter refuses any Membership or Edge which
+- **Chinese Wall, `1-000-001-002`.** A Binding names two sets of SCs. The Perimeter refuses any Membership or Edge which
   would give a Principal Read or Write in both, counting what flows through Edges and, as the Membership history is
   kept, counting ever: someone once in one may not join the other, as knowledge cannot be taken back. Adding an Edge is
   checked for every Principal it moves, since one Edge is the way to breach a Wall at scale.
-- **No Foreign Members, `1-001-003`.** A Binding names an SC which may not be shared outside the Domain. The Perimeter
-  refuses any Membership in it of a Principal of another Domain.
-- **Retention, `1-001-004`.** A Binding names an SC and a period. Nothing is refused; the Node keeps the SC's records
-  for the period of their sort key and then deletes the Volume and destroys its key. Security records, Descriptors and
-  the Walls' history are never subject to it.
-- **Review, `1-001-005`.** A Binding names an SC and the compliance function, a Principal with Read in the SC, usually
-  through an Edge from an oversight SC (Section 4.6). The Perimeter admits a write into the SC only after the function
-  has read the submission and accepted it; the exchange is perimeters.md Section 5.
+- **Foreign Members, `1-000-001-003`.** A Binding names an SC and says whether Principals of other Domains may be
+  members of it: allowed or forbidden. It applies to the SC and to the SCs under it, and a Binding on a nearer SC
+  overrides one on a farther, so that an enterprise forbids on the Root SC and allows on the SCs it means to share, and
+  a household binds nothing: with no Binding, Foreign Members are allowed. The Perimeter resolves it at admission by
+  walking up from the SC to the nearest Binding, bounded as a Permission read is (Section 4.5); where two at the same
+  distance disagree, forbidden wins. It refuses a Membership of a Principal of another Domain in an SC where they are
+  forbidden, and an Edge which would newly forbid an SC which already holds one.
+- **Retention, `1-000-001-004`.** A Binding names an SC and a period. Nothing is refused; the Node keeps the SC's
+  records for the period of their sort key and then deletes the Volume and destroys its key. Security records,
+  Descriptors and the Walls' history are never subject to it.
+- **Review, `1-000-001-005`.** A Binding names an SC and the compliance function, a Principal with Read in the SC,
+  usually through an Edge from an oversight SC (Section 4.6). The Perimeter admits a write into the SC only after the
+  function has read the submission and accepted it, for its content or, in an encrypted SC, for decrypting at all; the
+  exchange is perimeters.md Section 5.
 
 ## 6. The Domain's indexes
 
@@ -381,12 +402,12 @@ is never behind the records it lists.
 | The Domain's record           | the Root SC         | `-`                      | the Founding, and each change to it |
 | The Domain's SCs              | the Root SC         | the SC's ID              | an SC's record                      |
 | The Domain's Principals       | the Root SC         | the Principal's ID       | a Principal's record                |
-| The Domain's Nodes            | the Root SC         | the Node's ID            | a Node's record, with its sub-Block |
+| The Domain's Nodes            | the Root SC         | the Node's Principal     | a Node's record, with its sub-Block |
 | The Domain's Bindings         | the Root SC         | the Binding's ID         | a Binding                           |
 | The Domain's Peerings         | the Root SC         | the peer Domain's ID     | a Peering record                    |
 | Foreign Principals followed   | the Root SC         | the Principal's ID       | a Foreign Member's first Membership |
 | An SC's record                | each SC             | `-`                      | the SC, and each change to it       |
-| An SC's keys and their grants | each SC             | the key, then the member | a Membership, rotation, removal     |
+| An SC's member keys           | each SC             | the member's ID          | a Membership, rotation, removal     |
 | An SC's Memberships           | each SC             | the member's ID          | a Membership, its history kept      |
 | An SC's Sequences             | each SC             | the Sequence's ID        | a Descriptor                        |
 | An SC's destruction Log       | each SC             | the period               | a destruction event                 |
@@ -413,7 +434,7 @@ Three of the indexes are stated here because other documents depend on them:
   each record gives the Node's ID, the Principal whose Keys sign its records, the sub-Block it issues from, its store
   generation, and the endpoints at which peers pull from it. The Root SC's Memberships say which Principals hold
   Replicate and Serve; this index says where their stores are and which IDs they may issue.
-- **Foreign Principals followed** is what a Node re-fetching Dossiers under Public Key Peerings iterates over, so that
+- **Foreign Principals followed** is what a Node re-fetching Dossiers under its Peerings iterates over, so that
   it need not scan every SC's Memberships for Foreign Members.
 
 ## 7. Changes from foundations.md
@@ -431,7 +452,12 @@ For checking against the master, this document departs from foundations.md as fo
   move to peering.md. A Domain's Peerings are an index in the Root SC.
 - Policies are published with well-known IDs, bruce-db's in the Registry Domain, and a Domain applies one by a Binding,
   which MAY be recorded in the SC it alone concerns and is critical or not.
-- The Block's first ID is the Domain and its second the founding Owner.
+- The Block's first ID is the Domain, its second the founding Owner and its third the Root SC.
+- The Root SC has a record of its own, an ordinary SC record naming the CipherSuite, and the Domain record names it by
+  ID; in foundations.md the Domain record was the Root SC's record and carried the suite itself.
+- Memberships, Edges, Delegations, Node records, Peerings and SecurityContextMemberKeys have no ID of their own: each is
+  identified by a pair, and its Object ID is the Compound ID of the pair, bruce-id.md's Type 8; its changes are its
+  Versions, where foundations.md wrote a record for each.
 - The lifecycle of a Block is spelled out: sub-Blocks granted by Node record Versions, more asked for by Proposal,
   widening through the Registry's Reservation, announcements to peers in the Peering Security Context, and the peer's
   collision check on Private Prefixes.

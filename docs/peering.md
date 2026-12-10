@@ -15,9 +15,9 @@ how a Peering is suspended and ended.
 It does not specify the checks a Trusted Node makes when a record arrives under a Peering, which are
 [perimeters.md](perimeters.md) Section 4.2; the Wegman-Carter authentication, the Sharding and the keys of a shared
 Security Context, which are for the Protection document; or the feed, Lanes and Cursors by which records are pulled,
-which are for the Replication document. It supersedes Sections 2.6, 11.7 and 12 of [foundations.md](foundations.md). The
-worked example is [example-chat.md](example-chat.md), whose Peering between Alice's Domain AA and Bob's Domain BB is
-referred to throughout.
+which are [replication.md](replication.md)'s. It supersedes Sections 2.6, 11.7 and 12 of
+[foundations.md](foundations.md). The worked example is [example-chat.md](example-chat.md), whose Peering between
+Alice's Domain AA and Bob's Domain BB is referred to throughout.
 
 ### 1.2. Conventions
 
@@ -89,11 +89,11 @@ as a picture drawn from it on both screens. Cards are exchanged by any means: a 
 showing a QR code the other scans. A QR code carries the endpoint, the ID and a one-time token, and the phone fetches
 the rest, the whole Card being too large to scan comfortably.
 
-A Card MAY be protected by a passphrase, passed independently, which also encrypts it with the key file's scheme. Public
-does not mean desirable for everyone to know: the passphrase keeps the Card from uninterested third parties in transit,
-a layer of its own, while the fingerprint remains the check of authenticity. Where the Peering is to add Shared Secret,
-the Card is accompanied by the pool (Section 4.2), which is never public and travels only by a channel the two trust,
-or as Shards over several channels.
+A Card MAY be protected by a passphrase, passed independently, which also encrypts it as a Key Store's passphrase does.
+Public does not mean desirable for everyone to know: the passphrase keeps the Card from uninterested third parties in
+transit, a layer of its own, while the fingerprint remains the check of authenticity. Where the Peering is to add Shared
+Secret, the Card is accompanied by the pool (Section 4.2), which is never public and travels only by a channel the two
+trust, or as Shards over several channels.
 
 ### 3.2. Either party may start
 
@@ -179,7 +179,7 @@ vouches for everything it sends.
 
 The records of the covered SCs travel from the sending Domain's Trusted Nodes to the receiving Domain's as the feed of
 the Peering's Lane: each sending Node writes the records it admits into the covered SCs to a feed for the Peering, and
-the receiving Node pulls from a Cursor, as it pulls from any peer (the Replication document). What travels is the record
+the receiving Node pulls from a Cursor, as it pulls from any peer (replication.md). What travels is the record
 as stored, value and metadata together, so that the receiver holds exactly what the sender held and the Notarisations
 are complete. The routes say where the receiver pulls from:
 
@@ -194,9 +194,10 @@ are complete. The routes say where the receiver pulls from:
   receiver reconstructs from any k of them, so that a relay holding fewer than t Shards learns nothing, whatever the
   cipher's fate. Each relay serves its Shards by Cursor to whoever authenticates under the Peering, and nothing else.
 
-A relay is a Replica in the sense of perimeters.md Section 3: it decides nothing, verifies a Shard's own authenticator,
-and is trusted with durability and reach alone. The example uses two relays run by different providers, with n = 2, k =
-2 and t = 1, so that either alone holds noise; the Shard envelope is in example-chat.md Section 6.
+A relay is a Replica in the sense of perimeters.md Section 3: it decides nothing, verifies a Shard's signature, by the
+sending Node, and its tag where there is a pool, and is trusted with durability and reach alone. The example uses two
+relays run by different providers, with n = 2, k = 2 and t = 1, so that either alone holds noise; the Shard envelope is
+in example-chat.md Section 6.
 
 ## 6. The Peering Security Context
 

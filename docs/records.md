@@ -10,7 +10,8 @@ Sequences records are kept in and their Descriptors, how several Versions of one
 hash keys, and schemas.
 
 It does not specify who may read or write a record, which is for the Security Contexts document; how a record enters a
-Domain, which is [perimeters.md](perimeters.md); how records move between Nodes, which is for the Replication document;
+Domain, which is [perimeters.md](perimeters.md); how records move between Nodes, which is
+[replication.md](replication.md);
 or how they are protected, which is for the Protection document. It supersedes Sections 2.2, 3, 4 and 7.4 of
 [foundations.md](foundations.md).
 
@@ -75,7 +76,7 @@ which is recorded independently of the others. A Version which an application wr
 A Sequence is identified by the Absolute ID of its Descriptor, which is its first record (Section 5.4). A Blob is
 identified by an Absolute ID allocated when it is stored, and its Content Hash is kept beside it as a checksum.
 
-### 2.5. Hashes and canonical form
+### 2.5. Hashes and the form of a signed text
 
 An earlier design identified Versions, Objects and Sequences by hashes of their content or of a description of them.
 No identifier in bruce-db is now a function of content or of a secret: every identifier is allocated by a Trusted Node.
@@ -94,21 +95,27 @@ envelope shows that string: the escaping is transport, as Base64 is in a JWS. Th
 it composed and names its submission by it; the Trusted Node computes the hash of the text it received, refuses the
 submission if the two differ (perimeters.md Section 4.1), and stores and names the Version by its own computation.
 
-Every signature scheme hashes what it signs before signing, so a statement which names content by its Content Hash rests
-on exactly the assumption the signature over it already makes, provided the two hashes are one: a CipherSuite MUST name
-as the Type of its Content Hashes the hash function its signature scheme uses internally, so that no statement rests on
-a weaker hash than its own signature does, and a break of either is a break of both and no more. Which signed texts name
-content by hash and which carry it whole is Section 3.1's rule.
+Every signature scheme hashes what it signs before signing, so a statement which names content by its Content Hash
+rests on no weaker an assumption than the signature over it already makes, provided its hash is at least as strong: a
+CipherSuite MUST NOT name as the Type of its Content Hashes a hash weaker than any its signature scheme uses internally,
+so that no statement rests on a weaker hash than its own signature does. Suites 1 and 3 both use SHA-512 (protection.md
+Section 3). Which signed texts name content by hash and which carry it whole is Section 3.1's.
 
-Canonical form is the composer's duty, never the verifier's. A text which is signed or hashed, a submission or a
-Notary's or reviewer's statement (Section 3.1), MUST be composed in bruce-db's canonical form: one byte sequence for one
-value, with no whitespace, members in a fixed order and numbers and strings in a single spelling, so that equal
-submissions have equal Content Hashes and nothing malformed enters the system. A Trusted Node MUST refuse a submission
-whose text is not canonical, and a Node MAY check any text it receives in the same way. Nothing is ever serialised
-again to verify: a verifier hashes or verifies the bytes it finds in the string field which carries the text. The
-payload is outside even this: it is carried as a string holding the bytes the Author wrote, which bruce-db neither
-parses nor canonicalises, and an encrypted payload is those bytes encrypted. Which canonical form, RFC 8785 or one of
-bruce-db's own, is an open decision; the texts have only strings, lists and small integers to cover.
+There is no canonical form. The earlier design needed one because identity was a hash of content, so two writers
+describing one thing had to produce one byte sequence, and strings had to be normalised so that a name typed two ways
+gave one ID. Now every identifier is allocated, the Content Hash names the bytes of one submission, a verifier hashes or
+verifies the bytes it finds and never serialises anything again, and a Client which resubmits resends the bytes it
+signed. Nothing depends on two composers producing the same bytes, so nothing requires them to. A signed text, a
+submission or a Notary's or reviewer's statement (Section 3.1), MUST instead meet three conditions, each checked on the
+bytes without serialising them: it parses as the type its field names; it contains no line break, U+000A or U+000D,
+since every SignedText may be written as one line of a file (Section 8), and JSON already requires a line break inside a
+string to be escaped, so this is a condition on the whitespace between tokens; and it SHOULD contain no other
+insignificant whitespace, which is compact JSON and is what every library writes by default. A Trusted Node MUST refuse
+a submission which fails the first two, and a Node MAY check any text it receives in the same way. The payload is a
+string holding the bytes the Author wrote, which bruce-db neither parses nor alters, and an encrypted payload is those
+bytes encrypted. A list in a signed text, such as the Predecessors, is in the order the Author wrote it, and a reader
+draws no meaning from the order. A number in a text SHOULD be one every reader can hold exactly, an integer within 2^53,
+since a JavaScript Client can read no other; that is interoperability, not canonical form.
 
 ## 3. The Version
 
@@ -134,8 +141,8 @@ names. Every submission is signed, in every Domain and whatever Peering it may l
 and replaces no signature (peering.md Section 4).
 
 Everything signed in bruce-db is carried this way, as a SignedText (record-types.md Section 2): one text in a field
-which is a string on the wire, with its signature beside it and never inside it. The signer composes the text once, in
-canonical form (Section 2.5), and signs its bytes; a verifier hashes or verifies the bytes it finds in the field, and
+which is a string on the wire, with its signature beside it and never inside it. The signer composes the text once, as
+one line (Section 2.5), and signs its bytes; a verifier hashes or verifies the bytes it finds in the field, and
 nothing is ever serialised again to check anything, so a store, a schema version which does not know a field, or a
 library which spells a number differently can break no signature. A reader parses the text for its fields. A signed text
 names by Content Hash what is already in the record, and carries whole, as a text with its signature, what is not: a
@@ -331,11 +338,12 @@ origin, so that a Node tells its own records from its copies of another Domain's
 is bruce-db's: `principal`, `security.*` and `directory` for System Entities, and `data` for every Application
 Sequence; an application never defines one. A hash key therefore names no application thing: a server, a backup or
 DynamoDB sees `<Domain ID>/data/<Sequence ID>` and learns nothing of which applications are in use or what is kept.
-Sequence IDs spread evenly over a Node's Block, so the keys spread over DynamoDB's partitions, and listing by prefix,
-which DynamoDB cannot do, cannot be relied upon by accident.
+DynamoDB places an item by a hash of its whole partition key, so the keys spread over its partitions, and listing by
+prefix, which DynamoDB cannot do, is never relied upon.
 
-On disk, every `data` Sequence is placed in a directory by the leading characters of its Sequence ID; the depth of the
-split is a setting of the store.
+On disk, every Sequence is placed in a directory by the last characters of its Sequence ID, which vary, since a Type 1
+ID's leading characters are those of the Node which made it; how many is a setting of the store
+([backends.md](backends.md) Section 4.1).
 
 The hash key and the sort key are part of the stored record on every backend, written into it beside the value and the
 metadata (record-types.md Section 3.5), as well as being DynamoDB's keys or a file's path and position. The redundancy
@@ -351,13 +359,13 @@ signer's and are kept as written, in whatever form the signer chose, so a record
 in the store's and once in the Author's; the store's form is the one it sorts and compares by.
 
 A SignedText, the submission and each Notary's or reviewer's statement (Section 3.1), is held by every store exactly as
-its bytes were signed, in the byte-string form the store has: a String or Binary attribute in DynamoDB, a byte string
-in a binary encoding such as CBOR, and in a JSON lines file either inline, as the JSON string the wire carries, or
+its bytes were signed, in the byte-string form the store has: a String or Binary attribute in DynamoDB, a byte string in
+a binary encoding such as CBOR, and in a JSON lines file either inline, as the JSON string the wire carries, or
 detached. A detached text's field holds `{"bytes": n}` in the record's line, and the text itself follows the line as the
 next n bytes and a newline, the detached texts of a record following it in the order their fields appear. Only a
 SignedText field may be detached, which is what makes the object form unambiguous to a reader of the schema, and a
-canonical text holds no newline, so the file stays one of lines. Detaching exists because a JSON text inside a JSON
-string pays a backslash for every quotation mark, and a signed text inside a record is JSON twice over
+SignedText holds no line break (Section 2.5), so the file stays one of lines. Detaching exists because a JSON text
+inside a JSON string pays a backslash for every quotation mark, and a signed text inside a record is JSON twice over
 (example-smart-home.md Section 4); a store which holds byte strings natively has nothing to detach.
 
 ## 9. Schemas
@@ -380,8 +388,10 @@ For checking against the master, this document departs from foundations.md as fo
   the vouching, and the chain starts at the first Perimeter crossed.
 - The signed texts are a scalar of their own, SignedText, which a store holds byte-exact in its own byte-string form,
   detached from the record's line in a JSON lines file (Section 8).
-- Identity Objects and Identity Hashes are gone, since nothing is identified by a hash. Canonical JSON remains as a
-  requirement of well-formedness, and the Content Hash names a submission until it has an Absolute ID.
+- Identity Objects and Identity Hashes are gone, since nothing is identified by a hash, and with them the canonical
+  form of foundations.md Section 3.3, RFC 8785 with NFC, the number rule and sorted sets: a signed text parses as its
+  type, holds no line break and is compact by convention (Section 2.5). The Content Hash names a submission until it
+  has an Absolute ID.
 - Absolute IDs are assigned by the admitting Trusted Node and returned to the Client, not chosen by the writer, and
   are Type 1 IDs, a Base ID with a Suffix, so that a Node's Block is spent on Entities and never on Versions.
 - A Sequence's ID is its Descriptor's Absolute ID, not a hash of the Descriptor; a schema's ID is allocated, not
@@ -391,9 +401,7 @@ For checking against the master, this document departs from foundations.md as fo
 
 ## 11. Open decisions
 
-- [ ] **Where Notarisations are kept**: within the record file beside the value, or in a table of their own, which
-      matters for compaction and for devices.
-- [ ] **The canonical form**: RFC 8785, the JSON Canonicalization Scheme, or a form of bruce-db's own; for composing
-  only, since nothing is serialised again to verify (Section 2.5).
+- [x] **Where Notarisations are kept**: in the record's metadata on its own line, beside the value (backends.md
+      Section 4.5).
 - [ ] **The name Object ID.** overview.md calls the same thing the Base ID of a resource, which collides with the Base
       ID of bruce-id.md; one of the two names should go.

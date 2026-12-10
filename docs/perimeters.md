@@ -13,7 +13,7 @@ Notarisation thereafter.
 
 It does not specify what a record is or what a Notarisation holds, which is [records.md](records.md); who may do what,
 which is [domains.md](domains.md); how two Domains come to trust each other and authenticate each other's records, which
-is [peering.md](peering.md); how records move between Nodes once admitted, which is for the Replication document; or
+is [peering.md](peering.md); how records move between Nodes once admitted, which is [replication.md](replication.md); or
 keys and ciphers, which are for the Protection document. It supersedes Sections 7, 10.3 and 12.4 of
 [foundations.md](foundations.md). A worked example, a chat message admitted in one Domain and transferred to another, is
 [example-chat.md](example-chat.md).
@@ -108,35 +108,41 @@ the Domain's own Principals or a Foreign Member writing into an SC of this Domai
 submission is as records.md Section 3.1 defines it, without an Absolute ID. The Trusted Node MUST make the following
 checks, and MUST admit nothing if any fails:
 
-1. **Form.** The submission text is canonical JSON of the submission's shape (records.md Section 2.5), names a Sequence
-   the Node knows, in the SC that Sequence is in (records.md Section 5.5), and has the fields its kind requires: an
-   Object ID for a later Version, an Observation or a compound Object, none for a made Object's first Version; for a
-   compound Object, the Object ID MUST be the Compound ID of the two fields it stands for (records.md Section 2.2). The
-   Node MUST compute the Content Hash from the submission text's bytes itself and MUST refuse a submission whose
-   `contentHash` differs, answering with that reason, so that the Client and the Node have hashed the same bytes
-   independently and the submission's identity is in no doubt; the Node's own computation is what it stores and names in
-   its statement. 2. **Authentication.** The Author's signature verifies against the Author's current Key; a Key is
-   current if it was valid at the Node's own time, now. Where the Author did not sign, the Actor's signature verifies
-   against the Actor's current Key and the Actor holds a Delegation from the Author which covers Write in the SC and is
-   in force (domains.md Section 3.4); an Actor named beside an Author who signed is recorded and not checked. A Foreign
-   Member's Key is the one its Dossier gives (peering.md Section 4.1), and where the Peering adds Shared Secret and the
-   submission came over the hop, the hop's tag verifies as well. 3. **Authorisation.** The Author holds Write in the SC,
-   by its own Membership, by a Permission on the Root SC, or along an Edge from an SC it is in (domains.md Section 4.5).
-   For an Owned Sequence the Author is the Owning Principal and the Version's Predecessor is the Sequence's current head
-   (records.md Section 7). A security record, a Membership, an Edge, a Binding, a Peering record or a change to an SC's
-   record, is written by a Principal with Admin in the SC, and would not break a Rule, the Root SC keeps an Admin
-   (domains.md Section 2.5), nor bring an SC under two Peerings with the same peer (peering.md Section 2.2). 4.
-   **Bindings.** Every Binding in force which is a test and which concerns the SC or the action passes: a Threshold has
+1. **Form.** The submission text parses as a Submission and holds no line break (records.md Section 2.5), names a
+   Sequence the Node knows, in the SC that Sequence is in (records.md Section 5.5), and has the fields its kind
+   requires: an Object ID for a later Version, an Observation or a compound Object, none for a made Object's first
+   Version; for a compound Object, the Object ID MUST be the Compound ID of the two fields it stands for (records.md
+   Section 2.2). The Node MUST compute the Content Hash from the submission text's bytes itself and MUST refuse a
+   submission whose `contentHash` differs, answering with that reason, so that the Client and the Node have hashed the
+   same bytes independently and the submission's identity is in no doubt; the Node's own computation is what it stores
+   and names in its statement.
+2. **Authentication.** The Author's signature verifies against the Author's current Key for the SC's CipherSuite
+   (protection.md Section 4.1); a Key is current if it was valid at the Node's own time, now. Where the Author did not
+   sign, the Actor's signature verifies against the Actor's current Key and the Actor holds a Delegation from the Author
+   which covers Write in the SC and is in force (domains.md Section 3.4); an Actor named beside an Author who signed,
+   the Device the Author wrote from, is recorded and not checked. A Foreign Member's Key is the one its Dossier gives
+   (peering.md Section 4.1), and where the Peering adds Shared Secret and the submission came over the hop, the hop's
+   tag verifies as well.
+3. **Authorisation.** The Author holds Write in the SC, by its own Membership, by a Permission on the Root SC, or along
+   an Edge from an SC it is in (domains.md Section 4.5). For an Owned Sequence the Author is the Owning Principal and
+   the Version's Predecessor is the Sequence's current head (records.md Section 7). A security record, a Membership, an
+   Edge, a Binding, a Peering record or a change to an SC's record, is written by a Principal with Admin in the SC, and
+   would not break a Rule, the Root SC keeps an Admin (domains.md Section 2.5), nor bring an SC under two Peerings with
+   the same peer (peering.md Section 2.2).
+4. **Bindings.** Every Binding in force which is a test and which concerns the SC or the action passes: a Threshold has
    its signatures, a Chinese Wall is not breached by this Membership or Edge, a Membership of a Principal of another
    Domain is in an SC where the Foreign Members Policy, resolved up the tree to the nearest Binding, allows one, and a
    write into an SC under Review has the compliance function's acceptance (Section 5). A critical Binding whose Policy
-   the Node does not know stops the Node serving the Domain at all (domains.md Section 5). 5. **Time.** The Version Time
-   is not beyond the Node's own clock by more than a margin, _recommended_ five minutes (records.md Section 3.2). A
-   Version Time in the past is a claim, kept as asserted. 6. **Encryption.** In an encrypted SC the submission carries a
-   key period and a nonce, and the period is the SC's current one or within the margin the Protection document allows
-   after a rotation, so that a submission encrypted just before a rotation is not admitted as something nobody can read;
-   a period which has been destroyed has no key to live under and is refused. In a clear SC it carries neither. The Node
-   does not decrypt and reads nothing of the payload.
+   the Node does not know stops the Node serving the Domain at all (domains.md Section 5).
+5. **Time.** The Version Time is not beyond the Node's own clock by more than a margin, _recommended_ five minutes
+   (records.md Section 3.2). A Version Time in the past is a claim, kept as asserted, except on a security record, a
+   Key, a Device, a Membership, a Delegation or a Node's record, whose Version Time MUST NOT be earlier than the Node's
+   clock by more than the same margin, since it says from when the record is in force; the one exception is a
+   Founding's records, which are in force from the Domain's start date (domains.md Section 2.4).
+6. **Encryption.** In an encrypted SC the submission carries a key period and a nonce, and the period is the SC's
+   current one or within the margin the Protection document allows after a rotation, so that a submission encrypted just
+   before a rotation is not admitted as something nobody can read; a period which has been destroyed has no key to live
+   under and is refused. In a clear SC it carries neither. The Node does not decrypt and reads nothing of the payload.
 
 The checks are made against the records the Node holds at that moment, and a record which passes them is then admitted
 as Section 6 describes. No check is ever made again: not by this Node, not by another Node of the Domain, and not by a
@@ -154,9 +160,10 @@ The Trusted Node MUST check:
 2. **The hop.** The earlier Notarisations verify against their Notaries' Keys, as the Dossiers followed under the
    Peering give them; a record which has none, written by a Trusted Node as its own Author (records.md Section 4.2), is
    vouched for by its Author's signature alone, and this Node's Notarisation names that signature as the one before it;
-   where the Peering adds Shared Secret, the tag of each Shard verifies against the Peering's pool
-   and the record reconstructs from its Shards.
-3. **Form**, as for Ingestion: the record's texts are canonical and its Sequence and SC are those the Peering shares.
+   each Shard's signature verifies against the Key of the Node which made it and, where the Peering adds Shared Secret,
+   its tag against the Peering's pool, and the record reconstructs from its Shards.
+3. **Form**, as for Ingestion: the record's texts parse and hold no line break, and its Sequence and SC are those the
+   Peering shares.
 4. **The identifier.** The Base ID of the Absolute ID lies in a Block the Domain of origin has declared to this Domain,
    and for a Global Block in one the Registry confirms (bruce-id.md Sections 9.2 and 10). An ID in a range the Node does
    not know, from a Domain it knows, is held while the Node refreshes that Domain's declared Blocks and its copy of the
@@ -184,11 +191,11 @@ Membership is re-read for the Author, and no Binding is re-applied: the record's
 is carried by the Notarisation.
 
 A Replica does the same with what it can check. One holding records as stored verifies the Notarisation; one holding
-Shards verifies each Shard's own authenticator and nothing within it. Either copies what verifies and serves it to
-whoever authenticates, deciding nothing. A Replica cannot admit, so a write into the Domain always needs a Trusted Node
-awake: a Foreign Member may read a shared SC from a Replica at any hour, but its write waits for the Domain's Trusted
-Node, or for a Trusted Node the Domain chooses to run in the cloud, which means trusting that operator with the
-Perimeter and with every SC held in the clear.
+Shards verifies each Shard's signature, and its tag where there is a pool, and nothing within it. Either copies what
+verifies and serves it to whoever authenticates, deciding nothing. A Replica cannot admit, so a write into the Domain
+always needs a Trusted Node awake: a Foreign Member may read a shared SC from a Replica at any hour, but its write waits
+for the Domain's Trusted Node, or for a Trusted Node the Domain chooses to run in the cloud, which means trusting that
+operator with the Perimeter and with every SC held in the clear.
 
 ## 5. Review by a compliance function
 
@@ -298,7 +305,7 @@ code which must act when records arrive, the decider of an Owned Sequence (recor
 Client and follows changes. A Node MUST let a Client follow a Sequence, or an SC, from a Cursor, receiving each change
 once and in the Node's order, which is the same feed a peer Node replicates from, and a Node SHOULD wake a waiting
 Client when a change arrives rather than make it poll. On a device or a local service that is a long poll on the socket;
-in the cloud it is the Lanes of the SCs the Client may read; the Replication document specifies the feed.
+in the cloud it is the Lanes of the SCs the Client may read; [replication.md](replication.md) specifies the feed.
 
 Resilience comes from the data, not from running one copy of the code. A Client which writes in response to what it
 reads does so under the ordinary rules of Section 4.1, and where the write must be the only one, as in an Owned

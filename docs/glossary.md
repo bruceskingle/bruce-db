@@ -23,10 +23,10 @@ Where a term is the subject of a document, the entry says which.
 - **Predecessor**: the Absolute ID of the Version from which a Version was made.
 - **Author**: the Principal under whose authority a Version was written; the Subject of the write.
 - **Submission**: the part of a Version its Author composed and sent to a Trusted Node, before it had an Absolute ID:
-  one JSON text in canonical form, carried as a SignedText with the Author's signature over its bytes beside it.
-- **SignedText**: the scalar of a signed text, a submission or a Notary's or reviewer's statement: bytes composed once
-  in canonical form and signed, kept exactly as written, a string on the wire and a byte string in a store, parsed by a
-  reader for its fields and never serialised again (record-types.md Section 2, records.md Section 8).
+  one JSON text, carried as a SignedText with the Author's signature over its bytes beside it.
+- **SignedText**: the scalar of a signed text, a submission or a Notary's or reviewer's statement: bytes composed once,
+  as one line, and signed, kept exactly as written, a string on the wire and a byte string in a store, parsed by a
+  reader for its fields and never serialised again (record-types.md Section 2, records.md Sections 2.5 and 8).
 - **Content Hash**: a Hash ID of a submission text's bytes, of the Type its Security Context's CipherSuite names, by
   which a Client names it until it has an Absolute ID, and by which its Notarisations name the Version. Never an
   identifier.
@@ -66,20 +66,37 @@ Where a term is the subject of a document, the entry says which.
 - **Owner**: a Principal with Admin on a Domain's Root SC.
 - **Founding**: making a Domain and its first Owner in one operation, on one Trusted Node.
 - **PrincipalType**: user, a person, or system, a program; nothing else.
-- **Key**: a signing key pair belonging to a Principal, recorded in the Principal's SC with its own ID. A Principal has
-  a current Key and MAY have retired ones; a Key is rolled when replaced.
+- **Key**: a key pair belonging to a Principal, for signing or for wrapping, recorded in the Principal's SC with its own
+  ID and naming the CipherSuite it is for and its Device; a user Principal holds a current one for each suite and use
+  on each Device, a system Principal one, with retired and revoked ones. Its public half is a list of the suite's
+  components' raw encodings; its private half is a seed, made on its machine and never leaving it.
+- **Device**: a computer or phone from which a user Principal acts, recorded in the Principal's SC, holding Keys of the
+  Principal's own; an **enrolling** Device may enrol and revoke others. A machine which also keeps a store is a Node
+  with a system Principal of its own, which the Device record names.
+- **Recovery Key**: a user Principal's signing and wrapping Keys derived from a recovery seed printed as SLIP-39
+  shares and kept offline; every wrap for the Principal is made for it too, and it may enrol and revoke Devices.
+- **Key Store**: the component on each machine which keeps its private keys, signs inside itself and unwraps; on a
+  computer or phone an encrypted COSE file whose key the platform protects, on a capture device its NVS.
 - **Actor** and **Subject**: an operation is performed by its Actor, the Principal executing it, on behalf of its
   Subject, the Principal whose authority is used. They MAY be the same Principal.
-- **Delegation**: a record signed by a Subject which permits a named Actor to act for it with named Permissions when
-  the Subject is absent or did not approve the action itself; a present Subject signs with its own Key.
+- **Delegation**: a record signed by a Subject which permits a named Actor to act in its name with named Permissions
+  when the Subject is away or did not approve the action itself; a person signs with the Key of the Device they use,
+  and a machine acting on its own account acts as its own Node.
 - **Permission**: one of **Read**, **Write**, **Admin**, **Replicate** and **Serve**, each independent of the others.
 - **Membership**: a record in a Security Context stating that a Principal, or another Security Context, is a member of
   it with a set of Permissions; one per member, named by the Compound ID of the two, its history its Versions.
 - **Edge**: a Membership whose member is another Security Context. The member is the **parent** and the SC it joins the
   **child**; Permissions flow from parent to child, intersected with the Edge's. The Root SC is the parent of every SC,
   and the SCs form a tree with loops. The **SCs under** an SC are its children, directly or through further Edges.
-- **SecurityContextMemberKey**: a record in a Security Context wrapping the SC's key for one period for one member,
-  under one of the member's Keys; how a member reads an encrypted SC. Removed with the Membership.
+- **SecurityContextMemberKey**: the record in a Security Context by which a member reads an encrypted SC: one for each
+  of the member's wrapping Keys, one per Device and one for its Recovery Key, named by the Compound ID of the SC and the
+  Key, each Version wrapping the SC's key for one period. No Version is written for a member once removed.
+- **Key Period**: one numbered span of an encrypted Security Context's Version Time, with a key of its own; the
+  submission names it. Its start is a KeyPeriod record (protection.md Section 6.2).
+- **Chain**: a run of key periods whose keys each derive from the one before, forward only, from a fresh random key; a
+  rotation or a removal starts a new one.
+- **Wrapping Key**: a Principal's key agreement Key, one on each of its Devices, under which an SC's keys are wrapped
+  for it; distinct from its signing Keys.
 - **Foreign Member**: a member of a Security Context which is a Principal of another Domain, held under a Peering.
 - **Rule**: a property which bruce-db makes true in every Domain and which no Policy can change.
 - **Policy**: a named rule with a well-known ID, published as a record by bruce-db in the Registry Domain,
@@ -91,9 +108,10 @@ Where a term is the subject of a document, the entry says which.
   not.
 - **Dossier**: the public part of a Principal's SC, its record, Keys and Delegations, by which another Domain verifies
   its signatures over time ([peering.md](peering.md) Section 4.1).
-- **CipherSuite**: a named set of cryptographic methods and their parameters: the hash, which is the one its signature
-  scheme uses internally (records.md Section 2.5), the cipher, the signature
-  scheme and the rest. A Security Context names exactly one, and nothing within it names an algorithm of its own.
+- **CipherSuite**: a record naming a set of cryptographic methods and their parameters: the hash, no weaker than any its
+  signature scheme uses internally (records.md Section 2.5), the signature scheme, the cipher and the rest; bruce-db's
+  are published in the Registry Domain with IDs `1-000-002-000` to `1-000-002-ZZZ`. A Security Context names exactly
+  one, by ID, and nothing within it names an algorithm of its own.
 - **Perimeter**: the Domain's boundary of trust, formed by its Trusted Nodes, through which every record enters once
   ([perimeters.md](perimeters.md)).
 - **Ingestion**: a record entering its Domain for the first time, submitted by a Client and admitted by a Trusted Node.
@@ -116,8 +134,11 @@ Where a term is the subject of a document, the entry says which.
 - **Shared Secret** security: an additional layer on the hops nobody is trusted with, between Domains and to cloud
   stores: Wegman-Carter authentication under pre-shared key material, and Sharding for privacy, holding against
   unlimited computation.
-- **Shard**: one of several pieces into which a record is split for a Node which is not trusted with it, such that
-  fewer than a threshold of the pieces reveal nothing of the record.
+- **Shard**: one of several pieces into which a record is split for a Node which is not trusted with it, such that fewer
+  than a threshold of the pieces reveal nothing of the record; a SignedText signed by the Node which made it. A **Shard
+  Group** is the n Replicas each holding one Shard of every record of a Domain.
+- **Tag**: the Wegman-Carter authenticator a Shard carries across a hop under a Peering with Shared Secret, naming the
+  pool and the offset of the one-time material it was made from; verified at the Perimeter and not kept.
 
 ## Nodes and replication
 
@@ -129,3 +150,11 @@ Where a term is the subject of a document, the entry says which.
   application composing submissions.
 - **Replication**: the copying of records between Nodes, each pulling from a peer everything after the last change it
   saw.
+- **Journal**: a Node's numbered record of what its store has stored, 1, 2, 3 with no gap, served as its **feed**; the
+  numbers belong to the store's **generation**, which changes when it is restored or rebuilt.
+- **Cursor**: what a reader keeps for each Node or Lane it pulls from: the Node, the generation and the last number
+  received.
+- **Lane**: in a store with several writers, the Journal of one Node's writes into one Security Context, with its own
+  dense numbering.
+- **Full Copy**: a reader's walk of the current state of what it may see, a Volume at a time, from a **watermark**,
+  followed by catching up from the watermark; made when it has no Cursor or is too far behind.

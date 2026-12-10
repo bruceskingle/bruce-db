@@ -412,12 +412,16 @@ character for the issuing authority, which leaves each of 28 authorities 28^8 ID
 everyone who has ever lived.
 
 The **Class 10 range `1-000-000-000` to `1-ZZZ-ZZZ-ZZZ`**, the /85 Block whose Prefix is sixteen `0`s then `1`, 2^45
-IDs, is assigned to the entities of this specification itself, laid out as follows: `1-000-000-000` to `1-000-000-0ZZ`
-for the Registry Domain (Section 7.1), which is `1-000-000-000`, its first Owner, `1-000-000-001`, and its machinery,
-Security Contexts, Sequences, Node and Keys, issued in order; `1-000-001-000` to `1-000-001-ZZZ` for the Policies
-bruce-db publishes ([domains.md](domains.md) Section 5), the first being `1-000-001-000`; and the rest of the range
-unassigned until this specification assigns it. The Registry's Node issues from the range as Section 8 describes, so
-that the Registry spends no Global Block on itself and its IDs are short.
+IDs, is assigned to the entities of this specification itself. Its start, `1-000-000-000` to `1-000-00Z-ZZZ`, is kept
+for IDs this specification assigns one by one: `1-000-000-000` to `1-000-000-ZZZ` for the Registry Domain's fixed
+entities (Section 7.1), the Domain `1-000-000-000`, its first Owner `1-000-000-001` and its Root SC `1-000-000-002`;
+`1-000-001-000` to `1-000-001-ZZZ` for the Policies bruce-db publishes ([domains.md](domains.md) Section 5), the first
+being `1-000-001-000`; `1-000-002-000` to `1-000-002-ZZZ` for the CipherSuites bruce-db publishes
+([protection.md](protection.md) Section 3), Suite 1 being `1-000-002-001`; and `1-000-003-000` to `1-000-00Z-ZZZ` kept
+for assignments to come. Everything else the Registry names, its other Security Contexts, its Node, Devices and Keys,
+its Bindings, is issued in order from `1-000-010-000` by the Registry's Node, whose sub-Block is `1-000-01X-XXX`, 2^20
+IDs, as Section 8 describes, so that the Registry spends no Global Block on itself and its IDs are short. The rest of
+the range is unassigned until this specification assigns it.
 
 The **Test Block**, the Class 10 range `Z-000-000-000` to `Z-ZZZ-ZZZ-ZZZ`, the /85 Block whose Prefix is sixteen `0`s
 then `Z`, 2^45 IDs, is for documentation, tests and examples, as IPv6 uses `2001:db8::/32`. An ID in it is never valid
@@ -459,8 +463,11 @@ from the two ends: the lowest Prefix, under `1`, for the things of this specific
 | 0         | `0`                                | a single ID                  | The Null ID, a sentinel                                |
 | 1 to 9    | `1` to `ZZZ-ZZZ-ZZZ`               | the values 1 to 32^9 − 1     | Reserved: personal IDs, one for every person           |
 | 10        | `1-000-000-000` to `1-ZZZ-ZZZ-ZZZ` | /85, sixteen `0`s then `1`   | The entities of this specification, laid out below     |
-| 10        | `1-000-000-000` to `1-000-000-0ZZ` | /120                         | The Registry Domain, its first Owner and its machinery |
+| 10        | `1-000-000-000` to `1-000-00Z-ZZZ` | /110                         | Assigned one by one by this specification, below       |
+| 10        | `1-000-000-000` to `1-000-000-ZZZ` | /115                         | The Registry Domain, its first Owner and its Root SC   |
 | 10        | `1-000-001-000` to `1-000-001-ZZZ` | /115                         | The Policies bruce-db publishes                        |
+| 10        | `1-000-002-000` to `1-000-002-ZZZ` | /115                         | The CipherSuites bruce-db publishes                    |
+| 10        | `1-000-010-000` to `1-000-01Z-ZZZ` | /110                         | The Registry's Node: everything else it names, in order |
 | 10        | `Z-000-000-000` to `Z-ZZZ-ZZZ-ZZZ` | /85, sixteen `0`s then `Z`   | The Test Block: documentation and tests                |
 | any other |                                    |                              | Reserved and unassigned                                |
 
@@ -474,8 +481,10 @@ the Class 10 range under `1`, once this specification has assigned it.
 
 The Registry is a bruce-db Domain, founded like any other, which allocates the Global range (Section 6.4). Its own
 entities have IDs in the Class 10 range laid out in Section 6.3: the Domain is `1-000-000-000`, its first Owner
-`1-000-000-001`, and its Security Contexts, Sequences, Node and Keys follow, so that the Registry spends no Global Block
-on itself. Its
+`1-000-000-001` and its Root SC `1-000-000-002`, and everything else it names, its other Security Contexts, its Node,
+its first Owner's Device and Keys, its Recovery Key and its Bindings, is issued in order from `1-000-010-000`, so that
+the Registry spends no Global Block on itself; its Versions and Sequences have Type 1 IDs under its Node's Base ID, as
+every Node's do (Section 10). Its
 records are the System Entities bruce-db already has, so that a Registry Node can serve them, anyone can replicate them,
 and the first way of operating it, a git repository (Section 7.5), is a change of hosting away from a Node of its own.
 It has two Security Contexts:
@@ -484,7 +493,9 @@ It has two Security Contexts:
   which every Node's ownership check (Section 9.2) reads, and the Policies bruce-db publishes.
 - **The Contacts SC**, encrypted, readable by the Registry's Owners, holding for each Block the email address through
   which its Holder is reached, and the record of each verification. An address is never written in the clear anywhere in
-  the Registry.
+  the Registry. Trial Registries, made in local files and never published or committed while the founding code is
+  written, keep the Contacts SC in the clear; the real Registry MUST NOT be founded until encryption is built, so that
+  its Contacts SC is encrypted from its first record.
 
 A Holder has no Principal in the Registry. The Holder of a Block is the Owners of the Domain at the Block's first ID, by
 the convention of Section 6.3 and [domains.md](domains.md) Section 2.2, which exists once the Block does, and the
@@ -496,6 +507,9 @@ Registry reaches it through the address in the Contacts SC. Its records are:
 - **A request** asks for a new Block, a widening, a Sub-allocation, a retirement, a transfer or a change of address,
   made as Section 7.5 describes; it is not a record until it is decided. **A decision** is the Allocation Version
   itself, or a record rejecting the request with the reason, written by the Principal who decided.
+- **The CipherSuites** bruce-db publishes, with IDs in `1-000-002-000` to `1-000-002-ZZZ` (protection.md Section 3):
+  Suite 1 is `1-000-002-001` and Suite 3 `1-000-002-003`, `1-000-002-002` being kept, and every Security Context names
+  its suite by one of these IDs or by a suite published in its own Domain.
 - **The Policies** bruce-db publishes for every Domain, with IDs in `1-000-001-000` to `1-000-001-ZZZ` (domains.md
   Section 5). The first, `1-000-001-000`, is Discretion, "at the discretion of the Domain's Owners", and the Registry's
   own Binding of it names its first Owner as the one who decides Allocations, so that `issuedBy` is `1-000-000-001`
@@ -575,7 +589,7 @@ The Registry's Trusted Node MUST refuse, and a Replica's CI MUST report, any sta
    `RESERVED` to `ALLOCATED` or from `ALLOCATED` to `RETIRED`. A retired Block is never reallocated, because the IDs
    issued from it remain valid indefinitely.
 6. An `issuedBy` is not a Principal whom the Registry's Binding of the Version's `policy` allows to decide, a `policy`
-   is not one of the Registry's Policies, or a record is not in canonical form.
+   is not one of the Registry's Policies, or a record does not parse as its type.
 
 ### 7.4. Process
 
@@ -602,8 +616,8 @@ The Registry's Trusted Node MUST refuse, and a Replica's CI MUST report, any sta
 
 The Registry Domain's first store is a GitHub repository holding the Domain's file store, JSON lines, a file per
 Sequence, committed. A request is a pull request adding the Allocation Version, or the Contacts SC record, it asks for.
-A GitHub Action is the Trusted Node's compliance function: it checks canonical form and the invariants of Section 7.3,
-and sends and checks the one-time code. The deciding Principal merging the pull request is the decision and the
+A GitHub Action is the Trusted Node's compliance function: it checks the records' form and the invariants of Section
+7.3, and sends and checks the one-time code. The deciding Principal merging the pull request is the decision and the
 admission; `main` is protected, with the check and a review required and no force-pushes. Everyone else pulls the
 repository, by clone or by its raw file URLs, which is a Replicate-only copy with no authority: exactly what the
 ownership check needs. A flat `registry/allocations.json`, generated from the Allocations SC on each merge, is kept for
@@ -699,6 +713,21 @@ identifies, so bruce-db keeps whatever checksum or authenticator a record needs 
 which is identified by two Entities, such as a Membership by its Security Context and its member, is named by the
 Compound ID of the two (records.md Section 2.2), so that every Node constructs the same name for it.
 
+| Entity | Type | Issued by |
+| --- | --- | --- |
+| A Domain | 0 | the first ID of its Block, at Founding |
+| A Principal, user or system | 0 | a Node of its Domain; the founding Owner is the Block's second ID |
+| A Security Context | 0 | a Node of its Domain; the Root SC is the Block's third ID |
+| A Key, a Device | 0 | a Node of its Domain |
+| A Policy, a CipherSuite, a Binding | 0 | the publisher; bruce-db's in Section 6.3's ranges |
+| A Version, its Absolute ID | 1 | the admitting Node: its Base ID, and a Suffix of its store's generation and Journal number |
+| A Sequence | 1 | its Descriptor's Absolute ID |
+| A Blob | 1 | the Absolute ID allocated when it is stored |
+| A made Object | 1 | its first Version's Absolute ID |
+| An observed Object | 2 or 3 | the observed Entity's Base ID and the time observed |
+| A Membership, an Edge, a Delegation, a Node's record, a Peering, a SecurityContextMemberKey | 8 | constructed from its two Entities |
+| A Content Hash | 5 | the hash of the bytes it names, Suite 1's and Suite 3's |
+
 A bruce-db Node accepts a record from another Domain only if three checks pass: the writer is authenticated; the
 record's Security Context allows the writer to write it; and, for a new record, the Base ID of its Absolute ID lies in
 a Block the issuing Domain holds, as that Domain has declared to the receiver and, for a Global Block, as the receiver's
@@ -715,20 +744,24 @@ which is not its own.
 Implementation can proceed on the defaults below. Each is to be confirmed before the first global Allocation, because
 Allocations are permanent.
 
-- [ ] **Global Blocks for the existing Nodes.** Default: Section 7.2's /115 in a /100 Reservation for each Domain, under
-      `1`, the existing Nodes sharing their Domain's Block.
-- [ ] **The Registry's own bootstrap.** The Registry Domain is `1-000-000-000` and its first Owner `1-000-000-001`, the
-      specification's author, who decides Allocations under `1-000-001-000` (Section 7.1); where its Replica outside
-      GitHub lives, and when a process takes over.
-- [ ] **Binary form.** Adopt the 18-, 35-, 26-, 30-, 33- and 65-byte layouts of Section 4.4, or store text only.
-- [ ] **Type registry.** Where Types 9 to 15 are defined. Default: a section of this specification, changed only by pull
-      request.
-- [ ] **Verification mechanism.** Whether the GitHub Action sends the one-time code from the first day, or a maintainer
-      does by hand until the Action is trusted.
-- [ ] **Lenient parsing.** Keep parsing strict, with no aliasing of `O`, `I` or `L` to digits, as specified, or
-      accept common misreadings from human input.
-- [ ] **Which Entities of bruce-db take which Type**, and which use a private range: Section 10 defers this to the
-      documents which define them.
+- [x] **Global Blocks for the existing Nodes.** Decided 10 December 2026: Section 7.2's /115 in a /100 Reservation for
+      each Domain, under `1`, its Nodes taking sub-Blocks of it.
+- [x] **The Registry's own bootstrap.** Decided 10 December 2026: the Registry Domain is `1-000-000-000` and its first
+      Owner `1-000-000-001`, the specification's author, who decides Allocations under `1-000-001-000` (Section 7.1);
+      its Replica outside GitHub is, at first, a clone on the first Owner's computer; a process takes over deciding
+      only when a Binding names it, with no change to any Allocation; the IDs it names are laid out in Section 6.3.
+- [x] **Binary form.** Decided 10 December 2026: stores hold IDs as text only, the Canonical form (records.md
+      Section 8). The 18-, 35-, 26-, 30-, 33- and 65-byte layouts of Section 4.4 stay specified, to be revisited only
+      if a store's records move to a binary format (backends.md Section 11).
+- [x] **Type registry.** Decided 10 December 2026: Types 9 to 15 are defined in a section of this specification,
+      changed only by pull request.
+- [ ] **Verification mechanism.** Deferred: whether the GitHub Action sends the one-time code from the first day, or a
+      maintainer does by hand until the Action is trusted.
+- [x] **Lenient parsing.** Decided 10 December 2026: parsing is strict everywhere, with no aliasing of `O`, `I` or `L`
+      to digits, in human input as in stored IDs.
+- [x] **Which Entities of bruce-db take which Type.** Decided 10 December 2026: Section 10's table.
+- [ ] **The Contacts SC in trials** is in the clear (Section 7.1); encryption MUST be built before the real Registry is
+      founded.
 
 ## Appendix A. Test vectors
 

@@ -103,7 +103,7 @@ once more, so every quotation mark of the payload is now four characters; the No
     }
   },
   "metadata": {
-    "contentHash": "402WYN87MVPX5M95FLPJ4VYX69VTCHN2AD8AJ333MQB2DJYWL6T28",
+    "contentHash": "51RGVJ4DLPY83GKV6GH2L8HR3ZTX0Y7XRZGMJRDNLWYXAH0W7Y70VX6F8M3X1X7N6K925R5DGH3JTHC8V6WFYN7T1A2P1GS3ZMNGMMRD",
     "nodeId": "00000000000000000ZJ70001003",
     "notarisations": []
   }
@@ -112,11 +112,11 @@ once more, so every quotation mark of the payload is now four characters; the No
 
 What the device actually writes to its card is the JSON lines layout of records.md Section 8, with the submission
 detached: the record's line, in which the `submission` field holds the length of the text, then the submission text as
-the next line, byte for byte as signed. These are the two lines in full, 2,083 bytes with their two newlines;
+the next line, byte for byte as signed. These are the two lines in full, 2,134 bytes with their two newlines;
 the signature's value is a placeholder of 86 characters, since no Key signed them:
 
 ```text
-{"hashKey":"00000000000000000ZJ70001000/data/10000000000000000ZJ7000100300000000000000000000000001","sortKey":"2026-11-24T10:25:10Z/10000000000000000ZJ70001003000000000000000000000003ZV","value":{"absoluteId":"10000000000000000ZJ70001003000000000000000000000003ZV","objectId":"20000000000000000ZJ700010068000001NHASH6","submission":{"bytes":1445},"signature":{"key":"00000000000000000ZJ70001004","value":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}},"metadata":{"contentHash":"402WYN87MVPX5M95FLPJ4VYX69VTCHN2AD8AJ333MQB2DJYWL6T28","nodeId":"00000000000000000ZJ70001003","notarisations":[]}}
+{"hashKey":"00000000000000000ZJ70001000/data/10000000000000000ZJ7000100300000000000000000000000001","sortKey":"2026-11-24T10:25:10Z/10000000000000000ZJ70001003000000000000000000000003ZV","value":{"absoluteId":"10000000000000000ZJ70001003000000000000000000000003ZV","objectId":"20000000000000000ZJ700010068000001NHASH6","submission":{"bytes":1445},"signature":{"key":"00000000000000000ZJ70001004","value":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}},"metadata":{"contentHash":"51RGVJ4DLPY83GKV6GH2L8HR3ZTX0Y7XRZGMJRDNLWYXAH0W7Y70VX6F8M3X1X7N6K925R5DGH3JTHC8V6WFYN7T1A2P1GS3ZMNGMMRD","nodeId":"00000000000000000ZJ70001003","notarisations":[]}}
 {"sequence":"I1-------------2wIV--7-2---------------------0","securityContext":"E-------------2wIV--7-4","author":"E-------------2wIV--7-2","objectId":"I2-------------2wIV--7-57----0f0LN5","predecessors":[],"versionTime":"2026-11-24T10:25:10Z","contentType":"application/json","payload":"{\"capturedBy\":\"wave-rlcd42\",\"firmware\":\"bruce-smart-home-capture 0.1.0\",\"received\":\"2026-11-24T10:25:12.339317Z\",\"requested\":\"2026-11-24T10:25:10.992685Z\",\"responses\":{\"meters/aggregates\":{\"battery\":{\"energy_exported\":18854313.0,\"energy_imported\":21248354.0,\"instant_power\":1380.0,\"last_communication_time\":\"2026-11-24T10:25:12.118406Z\"},\"load\":{\"energy_exported\":0.0,\"energy_imported\":60028198.375780955,\"instant_power\":3245.0,\"last_communication_time\":\"2026-11-24T10:25:12.118406Z\"},\"site\":{\"energy_exported\":13889778.525815781,\"energy_imported\":45176301.36542916,\"instant_power\":-7.0,\"last_communication_time\":\"2026-11-24T10:25:12.146826Z\"},\"solar\":{\"energy_exported\":31199372.978173465,\"energy_imported\":63656.442005890065,\"instant_power\":1892.0,\"last_communication_time\":\"2026-11-24T10:25:12.147309Z\"}},\"operation\":{\"backup_reserve_percent\":24.0,\"real_mode\":\"autonomous\"},\"system_status/grid_status\":{\"grid_services_active\":false,\"grid_status\":\"SystemGridConnected\"},\"system_status/soe\":{\"percentage\":74.56703709048925}},\"slot\":\"2026-11-24T10:25:10.832402Z\"}"}
 ```
 
@@ -128,12 +128,12 @@ the record would be had the device notarised its own write, a statement of 373 b
 
 | Kind | Payload | Submission text | Version | Keys and metadata | Record | Detached | 0.6.0 line | With a Notarisation |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `tesla.snapshot` | 1,063 | 1,445 | 1,946 | 313 | **2,283** | **2,083** | 1,306 | 2,853 |
-| `myenergi.status` | 557 | 939 | 1,440 | 313 | **1,777** | **1,576** | 797 | 2,347 |
-| `octopus.flex` | 712 | 1,074 | 1,535 | 313 | **1,872** | **1,712** | 989 | 2,442 |
-| `climate.period` | 164 | 485 | 850 | 320 | **1,194** | **1,129** | 431 | 1,764 |
+| `tesla.snapshot` | 1,063 | 1,445 | 1,946 | 364 | **2,334** | **2,134** | 1,306 | 2,955 |
+| `myenergi.status` | 557 | 939 | 1,440 | 364 | **1,828** | **1,627** | 797 | 2,449 |
+| `octopus.flex` | 712 | 1,074 | 1,535 | 364 | **1,923** | **1,763** | 989 | 2,544 |
+| `climate.period` | 164 | 485 | 850 | 371 | **1,245** | **1,180** | 431 | 1,866 |
 
-Where the Tesla snapshot's 1,220 bytes of envelope go, in the wire form:
+Where the Tesla snapshot's 1,271 bytes of envelope go, in the wire form:
 
 - **The two levels of escaping, 306 bytes.** The payload's 92 quotation marks cost one backslash each inside the
   submission text and two more each when the text is itself a string in the Version, with the submission's own
@@ -163,24 +163,24 @@ application's estimated with the same envelope:
 
 | What is kept                                   | Bytes a day | Bytes a year | Years on 32 GB |
 | ---------------------------------------------- | ----------- | ------------ | -------------- |
-| Everything, on the current model               | 29.9 MB     | 10.9 GB      | 2.9            |
-| The device's four kinds alone                  | 20.9 MB     | 7.6 GB       | 4.2            |
-| The same, detached, as written to the card     | 19.1 MB     | 7.0 GB       | 4.6            |
-| The same, had the device notarised its writes  | 26.3 MB     | 9.6 GB       | 3.3            |
+| Everything, on the current model               | 30.8 MB     | 11.2 GB      | 2.9            |
+| The device's four kinds alone                  | 21.4 MB     | 7.8 GB       | 4.1            |
+| The same, detached, as written to the card     | 19.6 MB     | 7.1 GB       | 4.5            |
+| The same, had the device notarised its writes  | 27.3 MB     | 10.0 GB       | 3.2            |
 | The device's payloads alone                    | 9.5 MB      | 3.5 GB       | 9.2            |
 
-The envelope is 55 per cent of what the device stores, 1.8 times the 0.6.0 line for the same readings, and a
-card which lasted the device's life now lasts 4.2 years. The envelope, not the readings, is where the design can save
+The envelope is 56 per cent of what the device stores, 1.8 times the 0.6.0 line for the same readings, and a
+card which lasted the device's life now lasts 4.1 years. The envelope, not the readings, is where the design can save
 space, and Section 4 says where: the escaping is a cost of carrying signed text as JSON strings inside JSON, which the
-detached layout of records.md Section 8 avoids, 19.1 MB a day in place of 20.9 MB; a binary form of the IDs
+detached layout of records.md Section 8 avoids, 19.6 MB a day in place of 21.4 MB; a binary form of the IDs
 (bruce-id.md Section 4.4) would save 35 of each 53 bytes more. A device which keeps only recent Volumes, leaving the
 rest to a Replica, needs none of this.
 
 ## 6. Repeating the measurement
 
 Count the lines and bytes of each kind's day files in the store for a run of complete days, divide by the days, and
-take the payload as the `a` member of each line in canonical form. The store's layout is described in the `AGENTS.md`
+take the payload as the `a` member of each line as compact JSON. The store's layout is described in the `AGENTS.md`
 the application writes into its data directory. For Section 4, take the last device-written line of a day file of each
-kind, build the record record-types.md Section 3 shows from it, with canonical JSON, Base64 IDs in the submission and
+kind, build the record record-types.md Section 3 shows from it, with compact JSON, Base64 IDs in the submission and
 Canonical ones in the store's fields, a Type 2 Object ID at the sort key's second, the real Content Hash and a signature
 of 86 characters, and count the bytes of the result.

@@ -48,12 +48,19 @@ scalar Duration
 "Bytes, written in JSON as Base64."
 scalar Bytes
 """
-A signed text: the bytes a signer composed as one canonical JSON text and signed, kept exactly as written and never
-serialised again. On the wire and in these examples it is a JSON string. A store holds it in whatever byte-string form
-it has and gives back the same bytes (records.md Section 8). A reader parses it into the type its field names for the
-fields, and hashes or verifies the bytes themselves; the signature over it is always carried beside it, never inside.
+A signed text: the bytes a signer composed as one JSON text, one line with no line break (records.md Section 2.5), and
+signed, kept exactly as written and never serialised again. On the wire and in these examples it is a JSON string. A
+store holds it in whatever byte-string form it has and gives back the same bytes (records.md Section 8). A reader parses
+it into the type its field names for the fields, and hashes or verifies the bytes themselves; the signature over it is
+always carried beside it, never inside.
 """
-scalar SignedText @specifiedBy(url: "https://github.com/bruceskingle/bruce-db/blob/main/docs/records.md")
+scalar SignedText
+"""
+One component of a public key, in that component's own standard encoding, Base64 without padding, with no algorithm
+identifier: a Key's suite says which component each entry of its list is, and the entry's length is fixed by it
+(protection.md Section 4.3).
+"""
+scalar PublicKey
 
 "A signature: the Key which made it, by ID, and its value. The scheme is the Security Context's CipherSuite's."
 type Signature {
@@ -98,16 +105,16 @@ Every record a store holds is a Version with its metadata (records.md Section 3)
 composed and signed and the identifiers the Trusted Node assigned; the metadata holds the Notarisations the record has
 gathered, each a statement a Notary composed and signed, carrying the reviewer's signed statement where there was a
 review. Everything signed is carried as a `SignedText` (Section 2), one text in a field which is a string on the wire,
-with its signature beside it, never inside it: the signer composes the text once, in canonical form, and signs its
-bytes; a verifier hashes or verifies the bytes it finds in the field, and nothing is ever serialised again to check
-anything (records.md Section 3.1). A reader parses the text into its type for the fields. This section defines each text
+with its signature beside it, never inside it: the signer composes the text once, as one line, and signs its bytes; a
+verifier hashes or verifies the bytes it finds in the field, and nothing is ever serialised again to check anything
+(records.md Sections 2.5 and 3.1). A reader parses the text into its type for the fields. This section defines each text
 and its envelope in the order they are made: the submission, the review, the Notarisation, the Version, and the record
 as stored.
 
 ### 3.1. The submission
 
-The Author's Client composes a `Submission` as one canonical JSON text and signs its bytes. The payload inside it is a
-string holding the bytes the Author wrote, never JSON embedded in the submission, so that the bytes a reader hands to an
+The Author's Client composes a `Submission` as one line of JSON and signs its bytes. The payload inside it is a string
+holding the bytes the Author wrote, never JSON embedded in the submission, so that the bytes a reader hands to an
 application, or decrypts, are the bytes in the record, with no canonicalisation of application JSON anywhere, and so
 that a clear and an encrypted payload have one shape, which no store parses or normalises. The cost, that a store can
 never index a field inside a payload, is bruce-db's position anyway: Sequences and Sets are the indexes.
@@ -119,8 +126,8 @@ type Submission {
   securityContext: BruceId!
   author: BruceId!
   """
-  The installation which executed the write when not the Author itself, for audit; it holds a Delegation and signs
-  where the Author did not (domains.md Section 3.4).
+  Who executed the write when not the Author itself: the Device a person wrote from, for audit only, or a Principal
+  acting in the Author's name, which holds a Delegation and signs where the Author did not (domains.md Section 3.4).
   """
   actor: BruceId
   "Present for a later Version of a made Object, or any Version of an observed or a compound Object; absent otherwise."
@@ -156,9 +163,9 @@ Alice's submission text, in a clear Security Context (example-chat.md Section 2)
 ### 3.2. The review
 
 Where the Security Context is under Review (domains.md Section 5), the compliance function reads the submission and
-composes a `ReviewStatement` naming it by its Content Hash, the Type 4 or other Hash ID of the submission text's bytes
-(records.md Section 2.5), and signs the statement's bytes with its own Key. The `Review` is the statement text with the
-signature beside it (perimeters.md Section 5).
+composes a `ReviewStatement` naming it by its Content Hash, the Hash ID of the submission text's bytes of the Type its
+CipherSuite names, Type 5 in Suite 1, (records.md Section 2.5), and signs the statement's bytes with its own Key. The
+`Review` is the statement text with the signature beside it (perimeters.md Section 5).
 
 ```graphql
 enum Decision { ACCEPT REJECT }
@@ -184,7 +191,7 @@ The compliance function's statement text, and the Review which carries it (examp
 
 ```json
 {
-  "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+  "contentHash": "510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD",
   "reviewer": "Z-J70-000-005",
   "decision": "ACCEPT"
 }
@@ -192,7 +199,7 @@ The compliance function's statement text, and the Review which carries it (examp
 
 ```json
 {
-  "statement": "{\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"reviewer\":\"Z-J70-000-005\",\"decision\":\"ACCEPT\"}",
+  "statement": "{\"contentHash\":\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\",\"reviewer\":\"Z-J70-000-005\",\"decision\":\"ACCEPT\"}",
   "signature": {
     "key": "Z-J70-000-00D",
     "value": "Tq8wNc2vHd…"
@@ -262,12 +269,12 @@ AA's Node's statement text, the Review within it, and the Notarisation which car
   "time": "2026-12-04T09:15:31.204Z",
   "absoluteId": "10000000000000000ZJ7000000200000000000000000000000CR7",
   "objectId": "10000000000000000ZJ7000000200000000000000000000000CR7",
-  "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+  "contentHash": "510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD",
   "admitted": {
     "kind": "WRITE",
     "author": "Z-J70-000-001",
     "review": {
-      "statement": "{\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"reviewer\":\"Z-J70-000-005\",\"decision\":\"ACCEPT\"}",
+      "statement": "{\"contentHash\":\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\",\"reviewer\":\"Z-J70-000-005\",\"decision\":\"ACCEPT\"}",
       "signature": {
         "key": "Z-J70-000-00D",
         "value": "Tq8wNc2vHd…"
@@ -279,7 +286,7 @@ AA's Node's statement text, the Review within it, and the Notarisation which car
 
 ```json
 {
-  "statement": "{\"notary\":\"Z-J70-000-002\",\"domain\":\"Z-J70-000-000\",\"time\":\"2026-12-04T09:15:31.204Z\",\"absoluteId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"objectId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"admitted\":{\"kind\":\"WRITE\",\"author\":\"Z-J70-000-001\",\"review\":{\"statement\":\"{\\\"contentHash\\\":\\\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\",\"signature\":{\"key\":\"Z-J70-000-00D\",\"value\":\"Tq8wNc2vHd…\"}}}}",
+  "statement": "{\"notary\":\"Z-J70-000-002\",\"domain\":\"Z-J70-000-000\",\"time\":\"2026-12-04T09:15:31.204Z\",\"absoluteId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"objectId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"contentHash\":\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\",\"admitted\":{\"kind\":\"WRITE\",\"author\":\"Z-J70-000-001\",\"review\":{\"statement\":\"{\\\"contentHash\\\":\\\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\",\"signature\":{\"key\":\"Z-J70-000-00D\",\"value\":\"Tq8wNc2vHd…\"}}}}",
   "signature": {
     "key": "Z-J70-000-00F",
     "value": "9hR2Km5xBt…"
@@ -363,11 +370,11 @@ Alice's message as stored in AA, every member shown (example-chat.md Section 4):
     }
   },
   "metadata": {
-    "contentHash": "4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH",
+    "contentHash": "510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD",
     "nodeId": "Z-J70-000-002",
     "notarisations": [
       {
-        "statement": "{\"notary\":\"Z-J70-000-002\",\"domain\":\"Z-J70-000-000\",\"time\":\"2026-12-04T09:15:31.204Z\",\"absoluteId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"objectId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"contentHash\":\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\",\"admitted\":{\"kind\":\"WRITE\",\"author\":\"Z-J70-000-001\",\"review\":{\"statement\":\"{\\\"contentHash\\\":\\\"4157HZBBP05N1JCAGPKMT45RQQKMN7YCPJKASSX9KRZVNWMGMVZWH\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\",\"signature\":{\"key\":\"Z-J70-000-00D\",\"value\":\"Tq8wNc2vHd…\"}}}}",
+        "statement": "{\"notary\":\"Z-J70-000-002\",\"domain\":\"Z-J70-000-000\",\"time\":\"2026-12-04T09:15:31.204Z\",\"absoluteId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"objectId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"contentHash\":\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\",\"admitted\":{\"kind\":\"WRITE\",\"author\":\"Z-J70-000-001\",\"review\":{\"statement\":\"{\\\"contentHash\\\":\\\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\",\"signature\":{\"key\":\"Z-J70-000-00D\",\"value\":\"Tq8wNc2vHd…\"}}}}",
         "signature": {
           "key": "Z-J70-000-00F",
           "value": "9hR2Km5xBt…"
@@ -424,6 +431,8 @@ type Domain {
   blocks: [String!]!
   "The Root SC, an ordinary SecurityContext (Section 4.4) whose CipherSuite this record follows; the Block's third ID."
   rootSecurityContext: BruceId!
+  "The start date from which the Founding's records are in force, when earlier than the Founding (domains.md 2.4)."
+  since: Time
   endpoints: [Endpoint!]!
 }
 ```
@@ -469,20 +478,57 @@ type Principal {
   revoked: Time
 }
 
-enum KeyStatus { CURRENT RETIRED REVOKED }
+enum DeviceStatus { ENROLLING ACTIVE REVOKED }
 
-"A signing key pair of a Principal, in the Principal's SC (domains.md Section 3.2)."
+"""
+A computer or phone from which a user Principal acts, in the Principal's SC, holding Keys of the Principal's own
+(protection.md Section 4.5). Written and revoked only by an enrolling Device or the Recovery signing Key; the Version
+which sets `status` ACTIVE marks the enrolment complete.
+"""
+type Device {
+  id: BruceId!
+  principal: BruceId!
+  "What its owner calls it, to pick it from a list."
+  name: String!
+  "Whether it may enrol and revoke Devices."
+  enrolling: Boolean!
+  "The system Principal of the Node on it, if the machine keeps a store; revoked with the Device."
+  node: BruceId
+  status: DeviceStatus!
+  "Present once revoked, with the Notary's time of the revocation."
+  revoked: Time
+}
+
+enum KeyStatus { CURRENT RETIRED REVOKED }
+"What a Key is for: signing, or receiving an SC's keys wrapped under it (protection.md Section 4)."
+enum KeyUse { SIGNING WRAPPING }
+
+"""
+A key pair of a Principal, in the Principal's SC (domains.md Section 3.2): a signing Key, or the wrapping Key under
+which an encrypted SC's keys reach it, for one CipherSuite. A user Principal holds a current Key for each suite and use
+on each Device, and MAY hold a Recovery Key; a system Principal holds one for each suite and use. An SC which is a
+member of another SC holds a wrapping Key too, with the SC as its principal (protection.md Section 4.2).
+"""
 type Key {
   id: BruceId!
   principal: BruceId!
-  publicKey: Bytes!
+  "The CipherSuite whose scheme this key is for."
+  cipherSuite: BruceId!
+  use: KeyUse!
+  "The Device holding it; absent for a system Principal's, an SC's or a Recovery Key."
+  device: BruceId
+  "Whether it is the Principal's Recovery Key, derived from a seed kept on paper (protection.md Section 4.4)."
+  recovery: Boolean!
+  "One entry for each of the suite's components, in the suite's order (protection.md Section 4.3)."
+  publicKey: [PublicKey!]!
   status: KeyStatus!
   "The Key this one replaced; the roll is signed by it. Absent for the first Key."
   rolledFrom: BruceId
 }
 ```
 
-Alice, her phone, and her current Key:
+Alice, her phone, one of her Devices, a Client with no store and so no system Principal, and the phone's current
+signing and wrapping Keys:
 
 ```json
 {
@@ -496,10 +542,10 @@ Alice, her phone, and her current Key:
 ```json
 {
   "id": "Z-J70-000-004",
-  "domain": "Z-J70-000-000",
-  "type": "SYSTEM",
+  "principal": "Z-J70-000-001",
   "name": "Alice's phone",
-  "description": "installation"
+  "enrolling": true,
+  "status": "ACTIVE"
 }
 ```
 
@@ -507,7 +553,29 @@ Alice, her phone, and her current Key:
 {
   "id": "Z-J70-000-008",
   "principal": "Z-J70-000-001",
-  "publicKey": "MCowBQYDK2VwAyEA…",
+  "cipherSuite": "1-000-002-001",
+  "use": "SIGNING",
+  "device": "Z-J70-000-004",
+  "recovery": false,
+  "publicKey": [
+    "Z9x2c3Ld…"
+  ],
+  "status": "CURRENT"
+}
+```
+
+```json
+{
+  "id": "Z-J70-000-00Q",
+  "principal": "Z-J70-000-001",
+  "cipherSuite": "1-000-002-003",
+  "use": "WRAPPING",
+  "device": "Z-J70-000-004",
+  "recovery": false,
+  "publicKey": [
+    "q4Rt7mWa…",
+    "Hc0aVb5K…"
+  ],
   "status": "CURRENT"
 }
 ```
@@ -516,8 +584,8 @@ Alice, her phone, and her current Key:
 
 ```graphql
 """
-A Subject's permission for an Actor to act for it when the Subject is absent, in the Subject's SC, signed by it
-(domains.md Section 3.4).
+A Subject's permission for an Actor to act in its name when the Subject is away, in the Subject's SC, signed by it
+(domains.md Section 3.4). A machine acting on its own account acts as its own Node and needs none.
 """
 "A Subject's permission to an Actor (domains.md Section 3.4). Its Object ID is the Compound ID of (subject, actor)."
 type Delegation {
@@ -532,12 +600,12 @@ type Delegation {
 }
 ```
 
-Alice's Delegation to her phone, used when it acts while she is away:
+Alice's Delegation to AA's Trusted Node, used when it carries out a change she scheduled, while she is away:
 
 ```json
 {
   "subject": "Z-J70-000-001",
-  "actor": "Z-J70-000-004",
+  "actor": "Z-J70-000-002",
   "permissions": [
     "READ",
     "WRITE"
@@ -554,9 +622,27 @@ type SecurityContext {
   id: BruceId!
   domain: BruceId!
   name: String
-  cipherSuite: String!
+  "The CipherSuite everything in the SC follows, by ID (Section 4.5; protection.md Section 3)."
+  cipherSuite: BruceId!
   "Whether payloads in it are encrypted, under the keys of its Chain. Fixed when the SC is made, never changed."
   encrypted: Boolean!
+  "In an encrypted SC: how long a key period runs, and after how long a new Chain starts (protection.md Section 6)."
+  period: Duration
+  rotation: Duration
+}
+
+"""
+The start of one key period of an encrypted SC, written by the Admin's Client which started it (protection.md Section
+6.2). Its Object ID is the Type 1 ID of the SC with the period's number as Suffix.
+"""
+type KeyPeriod {
+  securityContext: BruceId!
+  "Numbered within the SC from 1, never reused."
+  period: Int!
+  "The Version Time from which payloads are encrypted under this period's key."
+  start: Time!
+  "The Chain the period's key belongs to; a new Chain starts with a fresh key, derived from nothing before it."
+  chain: Int!
 }
 
 enum MemberKind { PRINCIPAL SECURITY_CONTEXT }
@@ -577,12 +663,13 @@ type Membership {
 }
 
 """
-The SC's key for one period, wrapped for one member under one of the member's Keys, by which the member reads the SC's
-payloads of that period and, the Chain running forward, of the periods after it. Written by an Admin's Client when the
-Membership is granted and at each rotation, removed with the Membership (domains.md Section 4.7). Periods are numbered
-within the SC from 1 and never reused, so the period alone names the key. Its Object ID is the Compound ID of
-(securityContext, member): one Object per member, each period's wrap a new Version. foundations.md Section 8.6 calls
-this a Key Grant; the Protection document specifies the Chain.
+The SC's key for one period, wrapped for one member under one of the member's wrapping Keys, one for each of its Devices
+and one for its Recovery Key, by which the member reads the SC's payloads of that period and, the Chain running forward,
+of the periods after it. Written by an Admin's Client when the Membership is granted and at each rotation, and by the
+member's enrolling Device for a Device it enrols; removed with the Membership (domains.md Section 4.7). Periods are
+numbered within the SC from 1 and never reused, so the period alone names the key. Its Object ID is the Compound ID of
+(securityContext, wrappingKey): one Object per wrapping Key, each period's wrap a new Version (protection.md Section
+6.3). foundations.md Section 8.6 calls this a Key Grant.
 """
 type SecurityContextMemberKey {
   securityContext: BruceId!
@@ -603,7 +690,7 @@ and AA's oversight Security Context, an encrypted one:
   "id": "Z-J70-000-003",
   "domain": "Z-J70-000-000",
   "name": "Root",
-  "cipherSuite": "suite-1",
+  "cipherSuite": "1-000-002-001",
   "encrypted": false
 }
 ```
@@ -613,7 +700,7 @@ and AA's oversight Security Context, an encrypted one:
   "id": "Z-J70-000-006",
   "domain": "Z-J70-000-000",
   "name": "Chat with Bob",
-  "cipherSuite": "suite-1",
+  "cipherSuite": "1-000-002-001",
   "encrypted": false
 }
 ```
@@ -623,8 +710,21 @@ and AA's oversight Security Context, an encrypted one:
   "id": "Z-J70-000-00M",
   "domain": "Z-J70-000-000",
   "name": "Oversight",
-  "cipherSuite": "suite-1",
-  "encrypted": true
+  "cipherSuite": "1-000-002-003",
+  "encrypted": true,
+  "period": "P1M",
+  "rotation": "P1Y"
+}
+```
+
+The oversight Security Context's first key period, the start of its first Chain:
+
+```json
+{
+  "securityContext": "Z-J70-000-00M",
+  "period": 1,
+  "start": "2026-11-01T00:00:00Z",
+  "chain": 1
 }
 ```
 
@@ -656,19 +756,20 @@ Bob's Membership in the chat, a Foreign Member, and the Edge by which AA's overs
 }
 ```
 
-Alice's SecurityContextMemberKey for the oversight Security Context, under which she reads its first period onwards:
+Alice's SecurityContextMemberKey for the oversight Security Context under her phone's wrapping Key, under which she
+reads its first period onwards on the phone; her other Devices and her Recovery Key have one each:
 
 ```json
 {
   "securityContext": "Z-J70-000-00M",
   "member": "Z-J70-000-001",
-  "wrappingKey": "Z-J70-000-008",
+  "wrappingKey": "Z-J70-000-00Q",
   "period": 1,
   "wrapped": "Yk2pFh6tNb…"
 }
 ```
 
-### 4.5. Policy and Binding
+### 4.5. Policy, Binding and CipherSuite
 
 ```graphql
 "The forms the code knows; a Policy with none is a label."
@@ -758,7 +859,7 @@ The Discretion Policy as published, and the Registry's Binding of it; then AA's 
 
 ```json
 {
-  "id": "1-000-000-00A",
+  "id": "1-000-010-00A",
   "policy": "1-000-001-000",
   "critical": true,
   "parameters": {
@@ -779,6 +880,44 @@ The Discretion Policy as published, and the Registry's Binding of it; then AA's 
     "securityContext": "Z-J70-000-006",
     "reviewer": "Z-J70-000-005"
   }
+}
+```
+
+```graphql
+"""
+A CipherSuite's record (protection.md Section 3): every algorithm and parameter an SC's protection depends on, named in
+one place. bruce-db's are published in the Registry Domain; a Domain MAY publish its own for its own code.
+"""
+type CipherSuite {
+  id: BruceId!
+  name: String!
+  "The Bruce ID Type of its Content Hashes: no weaker than any hash its signature scheme uses (records.md Section 2.5)."
+  contentHashType: Int!
+  signatureScheme: String!
+  keyWrapping: String!
+  recordCipher: String!
+  chainDerivation: String!
+  tagFamily: String!
+  "How many bytes of a pool one tag consumes."
+  poolBytesPerTag: Int!
+  shardingField: String!
+}
+```
+
+Suite 1, as bruce-db publishes it in the Registry Domain (protection.md Section 3.2):
+
+```json
+{
+  "id": "1-000-002-001",
+  "name": "Suite 1",
+  "contentHashType": 5,
+  "signatureScheme": "Ed25519 (RFC 8032)",
+  "keyWrapping": "X25519 with HPKE base mode, HKDF-SHA-512, ChaCha20-Poly1305 (RFC 9180)",
+  "recordCipher": "XChaCha20-Poly1305",
+  "chainDerivation": "HKDF-SHA-512",
+  "tagFamily": "Poly1305, one-time",
+  "poolBytesPerTag": 32,
+  "shardingField": "GF(2^8), points 1 to 255"
 }
 ```
 
@@ -1133,8 +1272,11 @@ type Tag {
   value: Bytes!
 }
 
-"One Shard of a record, as written to a relay (peering.md Section 5, example-chat.md Section 6)."
-type Shard {
+"What made the randomness a record was split with (protection.md Section 8.2)."
+enum Randomness { INFORMATION_THEORETIC COMPUTATIONAL }
+
+"The shape of a Shard's text: what the Node which made it signs (protection.md Section 8.3)."
+type ShardBody {
   peering: BruceId!
   "The sequence number in the Peering's feed."
   sequence: Int!
@@ -1145,8 +1287,18 @@ type Shard {
   t: Int!
   "The length of the record the Shards reconstruct."
   length: Int!
+  randomness: Randomness!
   data: Bytes!
-  "Present where the Peering names a pool."
+}
+
+"""
+One Shard of a record, as written to a relay (peering.md Section 5, example-chat.md Section 6): the ShardBody as the
+sending Node composed it, the Node's signature over its bytes, and the hop's tag where the Peering names a pool.
+"""
+type Shard {
+  shard: SignedText!
+  signature: Signature!
+  "Present where the Peering names a pool; over the same bytes as the signature."
   tag: Tag
 }
 
@@ -1161,16 +1313,23 @@ The examples are in example-chat.md: `Submit` in Section 2, `ReviewRequest`, `Re
 - [x] **The Notarisation's review** is one `review`, a Review with the reviewer's signature, as perimeters.md Section
   5 requires; example-chat.md and records.md Section 4.2 follow.
 - [x] **Signed texts.** The Version's `submission`, the Notarisation's `statement` and the Review's `statement` are
-  strings holding one canonical JSON text each, signed over their bytes, with the signature beside them; the
+  strings holding one JSON text each, signed over their bytes, with the signature beside them; the
   Notarisation's `assigned` became the statement's `absoluteId` and `objectId`, and the chain is by the `previous`
   signature. records.md Sections 2.5, 3.1 and 4.3, perimeters.md Sections 4.1, 5 and 6.1 and example-chat.md follow.
   bruce-graphql therefore needs no copy of a record's received text.
 - [x] **Enum values** are UPPER_SNAKE_CASE, as GraphQL and bruce-graphql write them; the examples follow.
 - [x] **Messages name their type** with `__typename`, as the types of a union; the former `message` member is gone.
+- [x] **Keys name their CipherSuite and their Device**, and their public key is a list of `PublicKey`, each the
+  component's raw standard encoding, with no X.509, PKCS or PEM (protection.md Section 4.3); a user Principal has Keys
+  on each Device, Device records, and a Recovery Key; SecurityContextMemberKeys are one Object per wrapping Key.
+- [x] **Protection's records.** `Key.use`, `SecurityContext.period` and `rotation`, the `KeyPeriod` record and
+  `Shard.randomness` follow protection.md; `SecurityContextMemberKey` is one Object per SC and member, a Version per
+  wrap. Suite 1's Content Hashes are Type 5, SHA-512, as the examples' are.
 - [x] **`SignedText`** is the scalar of the three signed texts and of the messages which carry a submission; its
   storage, inline, detached or as a backend's byte string, is records.md Section 8's.
-- [ ] **A directive on a scalar.** `@specifiedBy` on `SignedText` is standard GraphQL; bruce-graphql's parser has to
-  accept it, or the directive goes.
+- [x] **No canonical form.** A signed text parses as its type, holds no line break and is compact by convention
+  (records.md Section 2.5); `@specifiedBy` is gone from the scalars, whose descriptions carry the references, so
+  bruce-graphql needs no directive support.
 - [x] **No Notarisation by the Author's own Node.** A Trusted Node writing as Author does not notarise its own record;
   `notarisations` is empty until the record crosses a Perimeter, and the first Notary names the Author's signature as
   `previous` (records.md Section 4.2). example-smart-home.md Section 4 shows and measures such a record.
@@ -1178,14 +1337,13 @@ The examples are in example-chat.md: `Submit` in Section 2, `ReviewRequest`, `Re
   a `pool`, without which nothing is tagged; `sharding` is always present, 1, 1, 1 meaning no split. example-chat.md
   Section 5 follows and no longer names a MAC.
 - [x] **The record envelope's `payload`** is a string of the Author's bytes, with `contentType`, `keyPeriod` and `nonce`
-  beside it; no key record is named. example-chat.md follows. records.md Section 2.5's canonical form now covers the
-  envelope only.
+  beside it; no key record is named. example-chat.md follows.
 - [ ] **Unions in bruce-graphql.** `BindingParameters` and `Message` are unions, which the records generator does not
   yet handle; it handles interfaces, told apart by `__typename` in the same way.
 - [ ] **bruce-id.md's Allocation** writes `status` as `allocated` and `private-notice`; it should follow the enum's
   spelling, `ALLOCATED` and `PRIVATE_NOTICE`.
-- [ ] **CipherSuite as a name or an ID.** `cipherSuite: String!` here; if suites are published in the Registry like
-  Policies, it becomes a `BruceId`.
+- [x] **CipherSuites are records** with IDs `1-000-002-000` to `1-000-002-ZZZ`, Suite 1 `1-000-002-001`; an SC names
+  its suite by `BruceId`. A Shard is a `SignedText` signed by the Node which made it, with its tag beside it.
 - [ ] **SecurityContextMemberKey** replaces foundations.md Section 8.6's Key Grant; the Chain, periods, rotation and the
   grace margin for a key period at the Perimeter are the Protection document's, and foundations.md's name is to change
   when it is written.

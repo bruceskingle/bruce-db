@@ -108,6 +108,14 @@ it, then the founder's Principal, the Block's second ID, in the Domain with its 
 the Node's own record with its sub-Block. The founding Node notarises all of it. Every Domain is founded; a copy, a
 demonstration or a test is founded too, by a throwaway founder whose Key is kept with it. There is no unfounded state.
 
+A Founding MAY name a **start date** earlier than itself, recorded as the Domain record's `since`, so that data kept
+before the Domain existed can be brought in as the Domain's own (backends.md Section 8). Every record written in the
+Founding is then in force from the start date rather than from the time it was written: the founder's and the founding
+Node's Principals, Keys and Memberships, so that a record whose Version Time is after the start date verifies against
+them. Only the Founding has a start date. Every later record, a Key rolled, a Device enrolled, a Membership granted, is
+in force from the time it was written and never earlier (perimeters.md Section 4.1), so that no Key can be made current
+in the past after the fact. A Domain founded without one starts at its Founding.
+
 ### 2.5. The Rules
 
 The Rules are the properties bruce-db makes true in every Domain, which no Policy can change:
@@ -144,9 +152,14 @@ is, a device or an application, is said of it in its records, not part of its ty
 
 A Principal is not an application. A user Principal is a person acting within one Domain, and may be used by every
 application which keeps data in that Domain: one Principal in a household's Domain serves every application its owner
-runs there, from one key file. Each installation of an application, and each device, has a system Principal in the
-Domain which owns it: a device in its household's, an installation in its user's. An installation reading another
-Domain's data has no Principal there; it is a Client, acting for its user, who is a Foreign Member (Section 3.5).
+runs there, from each of the person's computers and phones, its Devices, each holding Keys of the Principal's own
+(Section 3.2). Each Node, a machine which keeps a store, and each device has a system Principal in the Domain which
+owns it: a device in its household's, an installation in its user's. A person's computer therefore has two identities:
+the user Principal's Device Keys sign what the person does on it, and the Node's system Principal signs what the
+machine does on its own account, polling, replicating and notarising, so that nothing the machine does unattended is
+put in the person's name. A phone which only acts for its user keeps no store and has no system Principal. An
+installation reading another Domain's data has no Principal there; it is a Client, acting for its user, who is a
+Foreign Member (Section 3.5).
 
 A person is therefore represented by as many Principals as there are Domains in which they act, by Rule 3. A person who
 keeps several Domains has a Principal in each. An employee of an enterprise is a Principal in the enterprise's Domain,
@@ -159,30 +172,38 @@ bruce-db's: it links nothing of its own accord.
 
 ### 3.2. Keys
 
-A Key is a signing key pair belonging to a Principal, recorded in the Principal's SC with its own ID, under the scheme
-the SC's CipherSuite names. A Principal has a current Key and MAY have retired Keys; a Key is rolled when it is replaced
-by a new one, and the record of the roll is signed by the old Key, so that a chain of Keys leads from the Principal's
-first Key to its current one. A signature names the Key which made it by ID, never by its bytes or an algorithm. A
-Principal's Keys are how it is authenticated everywhere, in its own Domain and in another's under a Peering (peering.md
+A Key is a key pair belonging to a Principal, recorded in the Principal's SC with its own ID, for one CipherSuite, whose
+scheme it is: a Principal holds Keys for each suite it acts under, since a record in an SC is signed by a Key of that
+SC's suite, and a wrap for a member of an encrypted SC is under a Key of that SC's suite (protection.md Section 4). A
+user Principal has a current signing Key and a current wrapping Key for each suite on each of its **Devices**, the
+person's computers and phones, each recorded by a Device record, and MAY have a Recovery Key, derived from a seed kept
+on paper, which survives the loss of every Device (protection.md Sections 4.4 and 4.5). A system Principal has one
+current Key for each suite and use. A private key is made on its machine and never leaves it. A Key is rolled when it
+is replaced by a new one, and the record of the roll is signed by the old Key, so that a chain of Keys leads from a
+Device's first Key to its current one; a lost Device is revoked, with its Keys, by the user's other Devices. A
+signature names the Key which made it by ID, never by its bytes. A Key chooses no algorithm: the suite it names does,
+and its public key is a list of the suite's components (protection.md Section 4.3). A Principal's Keys
+are how it is authenticated everywhere, in its own Domain and in another's under a Peering (peering.md
 Section 4.1); Shared Secret, where a Peering adds it, protects the hop and replaces no signature.
 
 ### 3.3. The Principal's SC
 
-Every Principal has an SC of its own, with the Principal's ID (Rule 5), holding the Principal's record, its Keys, its
-Memberships as the reverse of the SCs' Memberships, and the Delegations it has granted. The Principal reads and writes
-it; the Domain's Serve and Replicate Nodes hold it by Rule 1; an Owner changes the Principal's record, to revoke it
-say, by Admin on the Root SC, since the Principal's record is the SC's record. Its Memberships are not served outside
-the Domain, since they would show which SCs the Principal is in and so where a Chinese Wall runs.
+Every Principal has an SC of its own, with the Principal's ID (Rule 5), holding the Principal's record, its Devices
+and Keys, its Memberships as the reverse of the SCs' Memberships, and the Delegations it has granted. The Principal
+reads and writes it; the Domain's Serve and Replicate Nodes hold it by Rule 1; an Owner changes the Principal's record,
+to revoke it say, by Admin on the Root SC, since the Principal's record is the SC's record. Its Memberships are not
+served outside the Domain, since they would show which SCs the Principal is in and so where a Chinese Wall runs.
 
 ### 3.4. Actor, Subject and Delegation
 
 An operation is performed by its Actor, the Principal executing it, on behalf of its Subject, the Principal whose
-authority is used. A request names both. When the Subject is present and acting, as when a person types a message on
-their own phone, the application signs with the Subject's Key and no Delegation is involved: the installation is named
-as Actor beside the Author for the audit trail, since it is what the Perimeter talked to, and nothing rests on it. A
-Delegation is needed only when the Subject is away or did not approve the action itself, as when an application
-replicates devices while its user's key file is locked: then the Actor alone signs, and names a Delegation. A device
-acting for itself is both Actor and Subject.
+authority is used. A request names both. When a person acts, on any of their Devices, the application signs with the
+Key of that Device, which is the person's own, and no Delegation is involved: the Device is named as Actor beside the
+Author for the audit trail, since it is what the Perimeter talked to, and nothing rests on it. What a machine does
+on its own account, polling, replicating, notarising, its Node does as itself, both Actor and Subject, as a device
+does. A Delegation is needed only for a machine acting in the person's name while the person is away or did not
+approve the action, as when an application carries out later a change its user scheduled: then the Actor alone signs,
+and names a Delegation.
 
 A Delegation is a record in the Subject's SC, signed by the Subject, which permits a named Actor to act for it with a
 named set of Permissions, which MUST NOT include Admin. It ends when the Subject revokes it or when the Subject's
@@ -319,9 +340,9 @@ Section 2.1.
 Removing a member takes three protections, in this order:
 
 1. The access control list, enforced by every Trusted Node as soon as the Membership record reaches it.
-2. The member's SecurityContextMemberKeys, which are removed.
-3. For an encrypted SC, a new key under which everything after the removal is written, which the member never had; the
-   Protection document specifies it.
+2. No further SecurityContextMemberKey Version for the member, so that no later key is ever wrapped for it.
+3. For an encrypted SC, a new key under which everything after the removal is written, which the member never had
+   ([protection.md](protection.md) Section 6.5).
 
 What remains exposed is what the member fetched before.
 
@@ -341,17 +362,16 @@ ending. Its contents and messages are specified in [peering.md](peering.md) Sect
 A **Policy** is a named rule with an ID, published as a record: the ID, a name, a description for people and, where
 bruce-db implements the rule itself, the form the code knows and the parameters a Binding supplies. bruce-db publishes
 the Policies every Domain may use in the Registry Domain, with IDs `1-000-001-000` to `1-000-001-ZZZ` (bruce-id.md
-Section 6.3); anyone MAY publish a Policy of their own in their own Domain, understood by their own code, as an
-organisation registers its own X.509 policy identifiers. What a Policy means is whatever its definition says: a test the
-Perimeter applies when a record is admitted, an action a Node takes at some later time, or only that a person decided,
-which no code tests. A Policy with no form is a label: what it means is in its description and is done by people, as a
-certificate policy is an identifier and a document.
+Section 6.3); anyone MAY publish a Policy of their own in their own Domain, understood by their own code. What a Policy
+means is whatever its definition says: a test the Perimeter applies when a record is admitted, an action a Node takes at
+some later time, or only that a person decided, which no code tests. A Policy with no form is a label: what it means is
+in its description and is done by people.
 
 A **Binding** is a Domain's application of a Policy: a signed record in the Root SC, or in an SC for what concerns only
 it, naming the Policy's ID and giving its parameters, which SCs, which Principals, how many, which period. Bindings are
 the users' own limits on their Domain and bind everyone, Owners included. A Binding which is a test is applied when a
 record is admitted, against the Bindings in force at that time, never afterwards. A Binding is marked **critical** or
-not, as an X.509 extension is: a Trusted Node which does not know a critical Binding's Policy MUST refuse to serve the
+not: a Trusted Node which does not know a critical Binding's Policy MUST refuse to serve the
 Domain rather than admit records under a rule it cannot apply, and an uncritical Binding of a Policy a Node does not
 know is a label to that Node.
 
@@ -461,7 +481,8 @@ For checking against the master, this document departs from foundations.md as fo
 - The lifecycle of a Block is spelled out: sub-Blocks granted by Node record Versions, more asked for by Proposal,
   widening through the Registry's Reservation, announcements to peers in the Peering Security Context, and the peer's
   collision check on Private Prefixes.
-- A Key is named by its ID in every signature, and names no algorithm; the CipherSuite does.
+- A Key is named by its ID in every signature, is for one CipherSuite, which it names, and chooses no algorithm: the
+  suite does, and the key's encoding must agree.
 
 ## 8. Open decisions
 

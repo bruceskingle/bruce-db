@@ -6,12 +6,13 @@ foundations.md differ, the smaller document is the newer and is authoritative.
 | Document                         | Subject                                                                          |
 | -------------------------------- | -------------------------------------------------------------------------------- |
 | [overview.md](overview.md)       | This document: what bruce-db is and what it is for.                              |
-| [bruce-id.md](bruce-id.md)       | Bruce IDs: the identifier scheme, allocated from a hierarchical address space; Timestamped, Hash and Compound IDs. |
+| [bruce-id.md]                    | Bruce IDs, in the bruce-id repository: the identifier scheme, its forms, Types and address space. |
 | [records.md](records.md)         | Records and Versions: identifiers, SignedText, Version Time, Notarisation, Sequences, keys and storage. |
 | [example-chat.md](example-chat.md) | A worked example: a chat message from one Domain to another, with its messages. |
 | [domains.md](domains.md)         | Domains, Principals and Security Contexts: Rules, Permissions, Edges, Policies.  |
 | [perimeters.md](perimeters.md)   | Perimeters and Ingestion: how a record enters a Domain, and what checks it.        |
 | [peering.md](peering.md)         | Peering between Domains: Cards, Dossiers and pools, routes, the Peering SC.         |
+| [registry.md](registry.md)       | The Registry: Global Blocks allocated by a bruce-db Domain, its records, process and publication. |
 | [protection.md](protection.md)   | Protection: CipherSuites, Keys, signatures, encrypted SCs and their Chains, pools and tags, Sharding. |
 | [replication.md](replication.md) | Replication: the Journal and its feed, Cursors, Lanes, Full Copies, tiering.    |
 | [backends.md](backends.md)       | Backends: the operations, keys, the file store and its Journal, DynamoDB, formats. |
@@ -24,3 +25,5 @@ foundations.md differ, the smaller document is the newer and is authoritative.
 
 Every subject of foundations.md now has a document of its own. design.md and foundations.md are kept for checking
 against, and are not changed.
+
+[bruce-id.md]: https://github.com/bruceskingle/bruce-id/blob/main/docs/bruce-id.md

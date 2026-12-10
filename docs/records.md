@@ -18,9 +18,9 @@ or how they are protected, which is for the Protection document. It supersedes S
 ### 1.2. Conventions
 
 MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Terms in capitals are defined in the [glossary](glossary.md).
-Every identifier is a Bruce ID, as [bruce-id.md](bruce-id.md) specifies, held in one fixed-width form wherever it is
-stored (bruce-id.md Section 3.3); Type 0 IDs in examples are written in the Short form. A worked example of the messages
-this document describes, a chat between two Domains, is [example-chat.md](example-chat.md).
+Every identifier is a Bruce ID, as [bruce-id.md] specifies, held in one fixed-width form wherever it is stored
+(bruce-id.md Section 3.3); Type 0 IDs in examples are written in the Short form. A worked example of the messages this
+document describes, a chat between two Domains, is [example-chat.md](example-chat.md).
 
 ## 2. Identifiers
 
@@ -116,6 +116,43 @@ string holding the bytes the Author wrote, which bruce-db neither parses nor alt
 bytes encrypted. A list in a signed text, such as the Predecessors, is in the order the Author wrote it, and a reader
 draws no meaning from the order. A number in a text SHOULD be one every reader can hold exactly, an integer within 2^53,
 since a JavaScript Client can read no other; that is interoperability, not canonical form.
+
+### 2.6. Bruce IDs in bruce-db
+
+bruce-db identifies every Entity, among them Domains, Principals, Security Contexts, Nodes and Objects, by a Bruce ID in
+place of the hash it used before. Each bruce-db Domain holds a Block, Global or Private, and sub-allocates it to its
+Nodes, which issue IDs from their sub-Blocks as bruce-id.md Section 8 describes. Which Type each kind of Entity uses is
+in the table below, and the documents which define the Entities say more. An Entity is never named by a Hash ID
+(bruce-id.md Section 1.3). An allocated ID carries nothing of what it identifies, so bruce-db keeps whatever checksum or
+authenticator a record needs beside the ID, never within it. A thing which is identified by two Entities, such as a
+Membership by its Security Context and its member, is named by the Compound ID of the two (Section 2.2), so that every
+Node constructs the same name for it.
+
+| Entity | Type | Issued by |
+| --- | --- | --- |
+| A Domain | 0 | the first ID of its Block, at Founding |
+| A Principal, user or system | 0 | a Node of its Domain; the founding Owner is the Block's second ID |
+| A Security Context | 0 | a Node of its Domain; the Root SC is the Block's third ID |
+| A Key, a Device | 0 | a Node of its Domain |
+| A Policy, a CipherSuite, a Binding | 0 | the publisher; bruce-db's in Section 6.3's ranges |
+| A Version, its Absolute ID | 1 | the admitting Node: its Base ID, and a Suffix of its store's generation and Journal number |
+| A Sequence | 1 | its Descriptor's Absolute ID |
+| A Blob | 1 | the Absolute ID allocated when it is stored |
+| A made Object | 1 | its first Version's Absolute ID |
+| An observed Object | 2 or 3 | the observed Entity's Base ID and the time observed |
+| A Membership, an Edge, a Delegation, a Node's record, a Peering, a SecurityContextMemberKey | 8 | constructed from its two Entities |
+| A Content Hash | 5 | the hash of the bytes it names, Suite 1's and Suite 3's |
+
+A bruce-db Node accepts a record from another Domain only if three checks pass: the writer is authenticated; the
+record's Security Context allows the writer to write it; and, for a new record, the Base ID of its Absolute ID lies in a
+Block the issuing Domain holds, as that Domain has declared to the receiver and, for a Global Block, as the receiver's
+copy of the Registry confirms (bruce-id.md Section 9.2; [registry.md](registry.md)). Which Node within the issuing
+Domain issued it is that Domain's own affair, checked by its Perimeter and vouched for by its Notarisation. The third
+check is what makes allocated IDs worth their Registry: a compromised Domain can poison only its own Blocks. Because
+replication relays records, the third check is made against the issuer, not the sender; how a receiver knows the issuer
+of a relayed record is the Notarisation chain of Section 4. For content named by a Hash ID, which no Node issues, the
+third check is instead that the receiver recomputes the digest of the content and it equals the ID, so that no Node can
+put content under a name which is not its own.
 
 ## 3. The Version
 
@@ -405,3 +442,5 @@ For checking against the master, this document departs from foundations.md as fo
       Section 4.5).
 - [ ] **The name Object ID.** overview.md calls the same thing the Base ID of a resource, which collides with the Base
       ID of bruce-id.md; one of the two names should go.
+
+[bruce-id.md]: https://github.com/bruceskingle/bruce-id/blob/main/docs/bruce-id.md

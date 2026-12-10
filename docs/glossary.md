@@ -1,8 +1,8 @@
 # Glossary
 
-Every term written with a capital letter in bruce-db's documents is defined here, and nowhere else, except the
-terms of the identifier specification, which [bruce-id.md](bruce-id.md) defines in its own Terminology section.
-Where a term is the subject of a document, the entry says which.
+Every term written with a capital letter in bruce-db's documents is defined here, and nowhere else, except the terms of
+the identifier specification, which [bruce-id.md] defines in its own Terminology section. Where a term is the subject of
+a document, the entry says which.
 
 ## Records ([records.md](records.md))
 
@@ -158,3 +158,5 @@ Where a term is the subject of a document, the entry says which.
   dense numbering.
 - **Full Copy**: a reader's walk of the current state of what it may see, a Volume at a time, from a **watermark**,
   followed by catching up from the watermark; made when it has no Cursor or is too far behind.
+
+[bruce-id.md]: https://github.com/bruceskingle/bruce-id/blob/main/docs/bruce-id.md

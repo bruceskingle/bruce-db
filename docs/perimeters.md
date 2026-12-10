@@ -21,8 +21,8 @@ keys and ciphers, which are for the Protection document. It supersedes Sections 
 ### 1.2. Conventions
 
 MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Terms in capitals are defined in the [glossary](glossary.md).
-Every identifier is a Bruce ID, as [bruce-id.md](bruce-id.md) specifies, held in one fixed-width form wherever it is
-stored (bruce-id.md Section 3.3); Type 0 IDs in examples are written in the Short form. "SC" means Security Context.
+Every identifier is a Bruce ID, as [bruce-id.md] specifies, held in one fixed-width form wherever it is stored
+(bruce-id.md Section 3.3); Type 0 IDs in examples are written in the Short form. "SC" means Security Context.
 
 ## 2. The Perimeter
 
@@ -56,7 +56,7 @@ of the SCs it serves:
 - for each Principal whose records it admits, the Principal's current Keys and Delegations, from the Principal's SC, or
   for a Foreign Member from the copies the Peering brings;
 - its own sub-Block (domains.md Section 2.2), the Blocks of the Domain's other Nodes, the Blocks each peer Domain has
-  declared, and a copy of the Registry's Allocations (bruce-id.md Section 7).
+  declared, and a copy of the Registry's Allocations ([registry.md](registry.md)).
 
 A Node which lacks one of these for a record it is asked to admit MUST refuse the record or hold it until it has fetched
 what it lacks, never admit it on an assumption. Which Nodes a Domain makes Trusted is therefore a choice about which
@@ -165,9 +165,10 @@ The Trusted Node MUST check:
 3. **Form**, as for Ingestion: the record's texts parse and hold no line break, and its Sequence and SC are those the
    Peering shares.
 4. **The identifier.** The Base ID of the Absolute ID lies in a Block the Domain of origin has declared to this Domain,
-   and for a Global Block in one the Registry confirms (bruce-id.md Sections 9.2 and 10). An ID in a range the Node does
-   not know, from a Domain it knows, is held while the Node refreshes that Domain's declared Blocks and its copy of the
-   Registry, since a declaration may arrive after the first record issued under it (domains.md Section 2.2).
+   and for a Global Block in one the Registry confirms (bruce-id.md Section 9.2; records.md Section 2.6). An ID in a
+   range the Node does not know, from a Domain it knows, is held while the Node refreshes that Domain's declared Blocks
+   and its copy of the Registry, since a declaration may arrive after the first record issued under it (domains.md
+   Section 2.2).
 5. **Authorisation.** The Author is a member of the SC with Write, as the copy of the SC's Memberships received under
    the same Peering says, as at the Notary's time in the first Notarisation, or at the Version Time of a record which
    has none.
@@ -290,7 +291,7 @@ This accepts two things, and the design answers each elsewhere:
   it was valid when written. The window is the Replication interval between the Domain's Trusted Nodes.
 - A Trusted Node which has been compromised can notarise what it likes, within the Blocks it holds. Thresholds, which
   require more signatures than one Node can supply, and the audit trail of Notarisations, each naming its Notary, are
-  the answer; so is the third check of bruce-id.md Section 10, which confines a compromised Node's forgeries to its own
+  the answer; so is the third check of records.md Section 2.6, which confines a compromised Node's forgeries to its own
   sub-Block.
 
 The Notary's time, not the Version Time, is what must not be backdated: it decides whether a Key or a Membership was
@@ -368,3 +369,5 @@ the Read member he is, authenticated by his signature, and by the Peering's Shar
   the peer must act on it.
 - [ ] **Replication between Trusted Nodes of one Domain** of a record one has refused and another admitted: both decided
   on the state they had; whether a later Node may mark the earlier decision superseded.
+
+[bruce-id.md]: https://github.com/bruceskingle/bruce-id/blob/main/docs/bruce-id.md

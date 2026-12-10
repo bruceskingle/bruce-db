@@ -14,16 +14,16 @@ SHA-512 digest of the bytes it names, which a reader can recompute from the text
 
 Alice and Bob use a chat application, each in a Domain of their own. Alice's Domain, AA, holds a /115 Block, the IDs
 `Z-J70-000-000` to `Z-J70-000-ZZZ`, from which its single Trusted Node issues. It lies in the Test Block of
-[bruce-id.md](bruce-id.md) Section 6.3, as every ID in this example does except Bob's; a real AA would hold a Global
-Block allocated through the Registry. Type 0 IDs are written in their Short form, for reading, except in the storage
-keys `hashKey` and `sortKey` and in URLs, where the Canonical form a store or a path keeps is shown (bruce-id.md Section
-3.3). Bob's Domain, BB, never asked for an Allocation and uses the private range `ZMXZ23N2C`, chosen by its 40 random
-bits. The chat between them is a Sequence in a Security Context of Alice's Domain, of which Bob's Principal is a member
-with Read and Write. The Security Context is a clear one, so that the messages can be read here; an encrypted one would
-differ only in its payloads, which would be Base64 ciphertext with a key period and a nonce beside them (records.md
-Section 3.1). The two Domains have a Peering covering that Security Context, with Shared Secret on its hops, carried as
-two Shards through two cloud relays run by different providers. Alice's Domain requires a compliance check on everything
-written into shared Security Contexts.
+[bruce-id.md] Section 6.3, as every ID in this example does except Bob's; a real AA would hold a Global Block allocated
+through the Registry. Type 0 IDs are written in their Short form, for reading, except in the storage keys `hashKey` and
+`sortKey` and in URLs, where the Canonical form a store or a path keeps is shown (bruce-id.md Section 3.3). Bob's
+Domain, BB, never asked for an Allocation and uses the private range `ZMXZ23N2C`, chosen by its 40 random bits. The chat
+between them is a Sequence in a Security Context of Alice's Domain, of which Bob's Principal is a member with Read and
+Write. The Security Context is a clear one, so that the messages can be read here; an encrypted one would differ only in
+its payloads, which would be Base64 ciphertext with a key period and a nonce beside them (records.md Section 3.1). The
+two Domains have a Peering covering that Security Context, with Shared Secret on its hops, carried as two Shards through
+two cloud relays run by different providers. Alice's Domain requires a compliance check on everything written into
+shared Security Contexts.
 
 | Who or what | ID |
 | --- | --- |
@@ -480,3 +480,5 @@ the reply.
   would prefer it. How two Domains behind home routers find and reach each other is peering.md Section 12's.
 - **The compliance exchange**: whether the compliance function is called synchronously, as shown, or follows a
   Sequence of pending submissions as a decider does an Owned Sequence.
+
+[bruce-id.md]: https://github.com/bruceskingle/bruce-id/blob/main/docs/bruce-id.md

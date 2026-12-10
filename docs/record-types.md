@@ -9,9 +9,9 @@ an example of each type. It covers the record: the submission an Author composes
 statements, the Version, and the record as stored ([records.md](records.md)); the System Entities a Domain keeps,
 Domain, Principal, Key, Delegation, Security Context, Membership and Edge, Policy, Binding, Node, Peering, Pool and
 Descriptor ([domains.md](domains.md), [peering.md](peering.md)); the Registry's Allocation and Contact
-([bruce-id.md](bruce-id.md) Section 7); the messages of the Peering Security Context; and the messages on the wire
-between a Client, a Trusted Node, a compliance function and a relay ([perimeters.md](perimeters.md)). Application
-payloads are not covered: bruce-db never reads them, and their schemas are the applications' own (records.md Section 9).
+([registry.md](registry.md)); the messages of the Peering Security Context; and the messages on the wire between a
+Client, a Trusted Node, a compliance function and a relay ([perimeters.md](perimeters.md)). Application payloads are not
+covered: bruce-db never reads them, and their schemas are the applications' own (records.md Section 9).
 
 The schema is the definition the code is to be generated from, by bruce-graphql from the schema alone, with no query;
 until that generator handles everything here this document is the schema's home, and when it does the schema moves to a
@@ -1108,7 +1108,7 @@ The chat Sequence's Descriptor:
 ```graphql
 enum AllocationStatus { ALLOCATED RESERVED RETIRED PRIVATE_NOTICE }
 
-"An Allocation, a Version in the Registry's Allocations Sequence (bruce-id.md Section 7.1)."
+"An Allocation, a Version in the Registry's Allocations Sequence (registry.md Section 2)."
 type Allocation {
   blockPrefix: String!
   "The Reservation's Prefix; equal to blockPrefix if none."
@@ -1340,7 +1340,7 @@ The examples are in example-chat.md: `Submit` in Section 2, `ReviewRequest`, `Re
   beside it; no key record is named. example-chat.md follows.
 - [ ] **Unions in bruce-graphql.** `BindingParameters` and `Message` are unions, which the records generator does not
   yet handle; it handles interfaces, told apart by `__typename` in the same way.
-- [ ] **bruce-id.md's Allocation** writes `status` as `allocated` and `private-notice`; it should follow the enum's
+- [ ] **registry.md's Allocation** writes `status` as `allocated` and `private-notice`; it should follow the enum's
   spelling, `ALLOCATED` and `PRIVATE_NOTICE`.
 - [x] **CipherSuites are records** with IDs `1-000-002-000` to `1-000-002-ZZZ`, Suite 1 `1-000-002-001`; an SC names
   its suite by `BruceId`. A Shard is a `SignedText` signed by the Node which made it, with its tag beside it.

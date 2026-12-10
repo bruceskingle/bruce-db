@@ -22,8 +22,8 @@ Alice's Domain AA and Bob's Domain BB is referred to throughout.
 ### 1.2. Conventions
 
 MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Terms in capitals are defined in the [glossary](glossary.md).
-Every identifier is a Bruce ID, as [bruce-id.md](bruce-id.md) specifies, held in one fixed-width form wherever it is
-stored (bruce-id.md Section 3.3); Type 0 IDs in examples are written in the Short form. "SC" means Security Context.
+Every identifier is a Bruce ID, as [bruce-id.md] specifies, held in one fixed-width form wherever it is stored
+(bruce-id.md Section 3.3); Type 0 IDs in examples are written in the Short form. "SC" means Security Context.
 
 ## 2. What a Peering is
 
@@ -327,3 +327,5 @@ built now.
   drafted in example-chat.md.
 - [ ] **Whether a Peering may cover a Security Context under a Policy of Review**, with the receiving Domain's own
   compliance function reviewing each Transfer, or whether review belongs to the Domain of origin only.
+
+[bruce-id.md]: https://github.com/bruceskingle/bruce-id/blob/main/docs/bruce-id.md

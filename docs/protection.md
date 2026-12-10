@@ -21,8 +21,8 @@ may read or write a Security Context, which is [domains.md](domains.md); the che
 ### 1.2. Conventions
 
 MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Terms in capitals are defined in the [glossary](glossary.md).
-Every identifier is a Bruce ID, as [bruce-id.md](bruce-id.md) specifies, held in one fixed-width form wherever it is
-stored (bruce-id.md Section 3.3); Type 0 IDs in examples are written in the Short form. "SC" means Security Context.
+Every identifier is a Bruce ID, as [bruce-id.md] specifies, held in one fixed-width form wherever it is stored
+(bruce-id.md Section 3.3); Type 0 IDs in examples are written in the Short form. "SC" means Security Context.
 
 ## 2. Two layers
 
@@ -579,3 +579,5 @@ For checking against the master, this document departs from foundations.md as fo
 - [ ] **Leases, travel lock and hardware backends** (an HSM through PKCS#11, a hardware key, a key agent): later, with
       room left for them in the Key Store's interface; leases need a service which keeps state about clients, so not a
       Serve Node.
+
+[bruce-id.md]: https://github.com/bruceskingle/bruce-id/blob/main/docs/bruce-id.md

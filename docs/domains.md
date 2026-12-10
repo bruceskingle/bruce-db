@@ -18,9 +18,9 @@ protected, which is for the Protection document. It supersedes Sections 2.3, 2.4
 ### 1.2. Conventions
 
 MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Terms in capitals are defined in the [glossary](glossary.md).
-Every identifier is a Bruce ID, as [bruce-id.md](bruce-id.md) specifies, held in one fixed-width form wherever it is
-stored (bruce-id.md Section 3.3); Type 0 IDs in examples are written in the Short form. Where this document says "SC" it
-means Security Context.
+Every identifier is a Bruce ID, as [bruce-id.md] specifies, held in one fixed-width form wherever it is stored
+(bruce-id.md Section 3.3); Type 0 IDs in examples are written in the Short form. Where this document says "SC" it means
+Security Context.
 
 ## 2. Domains
 
@@ -384,7 +384,7 @@ The Policies bruce-db publishes:
 - **Discretion, `1-000-001-000`.** A Binding names the Principals who decide and the sort of decision. It means that a
   decision of that sort was made because one of them said so. The code tests nothing of the decision itself; a record of
   that sort is written by one of them, or by a Node under a Delegation from one, and names one of them where it has an
-  `issuedBy` field. The Registry decides Allocations under it (bruce-id.md Section 7.1).
+  `issuedBy` field. The Registry decides Allocations under it ([registry.md](registry.md) Section 2).
 - **Threshold, `1-000-001-001`.** A Binding names a sort of action, a set, the Owners or the members of an SC with a
   Permission, and how many of the set must approve: all Owners to delete the Domain, all the others to eject an Owner,
   two security officers to grant Read in a human resources SC. The Perimeter admits the action's record only when it
@@ -494,3 +494,5 @@ For checking against the master, this document departs from foundations.md as fo
       the Subject's Key which signed it.
 - [ ] **Bindings in an SC other than the Root SC**: whether every Binding belongs in the Root SC, as foundations.md has
       it, so that the Perimeter finds them all in one place.
+
+[bruce-id.md]: https://github.com/bruceskingle/bruce-id/blob/main/docs/bruce-id.md

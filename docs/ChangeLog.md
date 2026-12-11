@@ -32,6 +32,8 @@
   than reading every DataSet's file to find the changes after it, which took minutes on a device for its first page.
   It returns `Feed::Next` with the cursor otherwise. This changes its signature: callers make a full copy when they are
   too far behind.
+- "Site" is now "domain" throughout, as in the design: `Store::domain`, `Store::copy_domain` and `key::domain_of`
+  replace `site`, `copy_site` and `site_of`. A store's files are unchanged.
 
 ## Fixed
 

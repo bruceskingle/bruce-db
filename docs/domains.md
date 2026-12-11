@@ -359,32 +359,51 @@ ending. Its contents and messages are specified in [peering.md](peering.md) Sect
 
 ## 5. Policies and Bindings
 
-A **Policy** is a named rule with an ID, published as a record: the ID, a name, a description for people and, where
-bruce-db implements the rule itself, the form the code knows and the parameters a Binding supplies. bruce-db publishes
-the Policies every Domain may use in the Registry Domain, with IDs `1-000-001-000` to `1-000-001-ZZZ` (bruce-id.md
-Section 6.3); anyone MAY publish a Policy of their own in their own Domain, understood by their own code. What a Policy
-means is whatever its definition says: a test the Perimeter applies when a record is admitted, an action a Node takes at
-some later time, or only that a person decided, which no code tests. A Policy with no form is a label: what it means is
-in its description and is done by people.
+A **Policy** is a named meaning with an ID, published as a record: the ID, a name, a description for people and, where
+bruce-db implements it, the form the code knows and the parameters a Binding supplies. bruce-db publishes the Policies
+every Domain may use in the Registry Domain, with IDs `1-000-001-000` to `1-000-001-ZZZ` (bruce-id.md Section 6.3);
+anyone MAY publish a Policy of their own in their own Domain, understood by their own code. A Policy is used in one of
+two ways:
+
+- **Bound:** a Binding, below, applies it to the Domain or to an SC, as a test the Perimeter applies when a record is
+  admitted, or as an action a Node takes at some later time. Only a Policy with a form can be bound.
+- **Cited:** a record names it, in a `policy` field of the record's own type, as the basis on which its Author made
+  the record: what the Author did, or claims, in making it. The Perimeter checks that the Policy exists and that the
+  record's type may cite it, and nothing of the claim itself, which is the Author's, under the Author's signature. A
+  Policy with no form is a label, which can only be cited: what it means is in its description, and is done by people.
+
+Who made a record, and so who decided what it records, is its Author, who signed it, with the Actor where a Delegation
+was used (Section 3.4). No record names them again, and a Binding never records a decision: it is a standing limit,
+not an event.
+
+A cited Policy says what kind of claim a record makes, so that one Principal's word is read for exactly what it is.
+Identity is the example: "I met the bearer in person, they showed me their passport, I checked that they look like its
+photograph, and these are its details" is a different claim from "I certify that the bearer is Bruce Skingle", and a
+reader who accepts the first from someone they trust need not accept the second. Each is a Policy, a record making the
+claim cites one, and which claims a reader accepts, from whom, is the reader's choice. Identity's records are not yet
+designed (Section 8).
 
 A **Binding** is a Domain's application of a Policy: a signed record in the Root SC, or in an SC for what concerns only
 it, naming the Policy's ID and giving its parameters, which SCs, which Principals, how many, which period. Bindings are
 the users' own limits on their Domain and bind everyone, Owners included. A Binding which is a test is applied when a
 record is admitted, against the Bindings in force at that time, never afterwards. A Binding is marked **critical** or
-not: a Trusted Node which does not know a critical Binding's Policy MUST refuse to serve the
-Domain rather than admit records under a rule it cannot apply, and an uncritical Binding of a Policy a Node does not
-know is a label to that Node.
+not: a Trusted Node which does not know a critical Binding's Policy MUST refuse to serve the Domain rather than admit
+records under a Policy it cannot apply, and an uncritical Binding of a Policy a Node does not know is a label to that
+Node. Every Binding, whatever its Policy, carries the fields every Binding has, its ID, its Policy and whether it is
+critical (record-types.md Section 4.5), so that a Node can read those of a Binding whose Policy it does not know. A
+Binding which lacks them, or which cannot be read at all, is refused at admission like any malformed record; one which
+nevertheless reaches a Node, by Replication or under a Peering, fails closed: the Node MUST treat it as critical,
+refuse to serve the Domain, and report it, since a Binding it cannot read may be one it was meant to enforce.
 
 A Binding states what is needed to change it, chosen by whoever makes it, so that "unanimous to delete" means something.
 The defaults are a household's: any Owner acting alone, no Walls, nothing destroyed. The system limits what it grants,
 not what people do: a member can always pass on what they have read.
 
-The Policies bruce-db publishes:
+The Policies bruce-db publishes, the first cited and the rest bound:
 
-- **Discretion, `1-000-001-000`.** A Binding names the Principals who decide and the sort of decision. It means that a
-  decision of that sort was made because one of them said so. The code tests nothing of the decision itself; a record of
-  that sort is written by one of them, or by a Node under a Delegation from one, and names one of them where it has an
-  `issuedBy` field. The Registry decides Allocations under it ([registry.md](registry.md) Section 2).
+- **Owner's Decision, `1-000-001-000`.** A label, cited only: the record's Author, an Owner of the Domain or a Node
+  under a Delegation from one, decided what it records, and nothing computed it. The Registry's Allocations cite it
+  ([registry.md](registry.md) Section 2).
 - **Threshold, `1-000-001-001`.** A Binding names a sort of action, a set, the Owners or the members of an SC with a
   Permission, and how many of the set must approve: all Owners to delete the Domain, all the others to eject an Owner,
   two security officers to grant Read in a human resources SC. The Perimeter admits the action's record only when it
@@ -492,6 +511,11 @@ For checking against the master, this document departs from foundations.md as fo
       whole Block, as a Private-range Domain in example-chat.md does.
 - [ ] **Delegation's end**: on revocation or on the end of the Subject's Membership, as stated, or also on the roll of
       the Subject's Key which signed it.
+- [ ] **Identity attestations**: the records by which one Principal attests to another's identity, each citing the
+      Policy that says what the attester did, such as checking a passport in person, and where the evidence's details
+      are kept, which are personal data and belong only in an encrypted SC (Section 5).
+- [ ] **Threshold's signatures**: a Version has one Author's signature (records.md); how a record carries the further
+      signatures a Threshold Binding requires, and how an action collects them, before anyone relies on Threshold.
 - [ ] **Bindings in an SC other than the Root SC**: whether every Binding belongs in the Root SC, as foundations.md has
       it, so that the Perimeter finds them all in one place.
 

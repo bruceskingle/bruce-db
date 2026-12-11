@@ -40,10 +40,11 @@ the convention of bruce-id.md Section 6.3 and [domains.md](domains.md) Section 2
 and the Registry reaches it through the address in the Contacts SC. Its records are:
 
 - **An Allocation** is a Version in the Allocations Sequence, an Owned Sequence whose Owning Principal is the Registry's
-  first Owner, with the payload bruce-id.md Section 7.1 gives and two fields of the Registry's own: `issuedBy`, the
-  Principal whose decision the Version records, and `policy`, the Policy under which it was decided, one of
-  `1-000-001-000` to `1-000-001-ZZZ`. A widening (bruce-id.md Section 7.2) is a new Version of the same Allocation with
-  the old as its Predecessor, so the history of a Block is its Versions.
+  first Owner, with the payload bruce-id.md Section 7.1 gives and one field of the Registry's own, `policy`, the Policy
+  the Version cites as the basis of the decision ([domains.md](domains.md) Section 5), one of `1-000-001-000` to
+  `1-000-001-ZZZ`. Who decided is the Version's Author: the first Owner, or a process acting under a Delegation from
+  them. A widening (bruce-id.md Section 7.2) is a new Version of the same Allocation with the old as its Predecessor,
+  so the history of a Block is its Versions.
 - **A request** asks for a new Block, a widening, a Sub-allocation, a retirement, a transfer or a change of address,
   made as Section 4 describes; it is not a record until it is decided. **A decision** is the Allocation Version itself,
   or a record rejecting the request with the reason, written by the Principal who decided.
@@ -52,12 +53,11 @@ and the Registry reaches it through the address in the Contacts SC. Its records 
   being kept, and every Security Context names its suite by one of these IDs or by a suite published in its own
   Domain.
 - **The Policies** bruce-db publishes for every Domain, with IDs in `1-000-001-000` to `1-000-001-ZZZ`
-  ([domains.md](domains.md) Section 5). The first, `1-000-001-000`, is Discretion, "at the discretion of the Domain's
-  Owners", and the Registry's own Binding of it names its first Owner as the one who decides Allocations, so that
-  `issuedBy` is `1-000-000-001` until a process takes over; then the Binding names the process's System Principal, and
-  the Allocation record does not change.
+  ([domains.md](domains.md) Section 5). The first, `1-000-001-000`, is Owner's Decision, a label, which Allocations
+  cite while the first Owner decides them. A process which takes over later writes under a Delegation from the first
+  Owner and cites a Policy published for it; no earlier Allocation changes.
 
-An Allocation's payload as the Registry stores it, the fields of bruce-id.md Section 7.1 and its own two:
+An Allocation's payload as the Registry stores it, the fields of bruce-id.md Section 7.1 and its own `policy`:
 
 ```json
 {
@@ -66,14 +66,13 @@ An Allocation's payload as the Registry stores it, the fields of bruce-id.md Sec
   "name": "Alice's household",
   "status": "ALLOCATED",
   "allocated": "2026-12-05",
-  "issuedBy": "1-000-000-001",
   "policy": "1-000-001-000"
 }
 ```
 
-Beside bruce-id.md Section 7.3's invariants, the Registry MUST refuse, and a Replica's CI MUST report, an `issuedBy`
-which is not a Principal whom the Registry's Binding of the Version's `policy` allows to decide, a `policy` which is not
-one of the Registry's Policies, or a record which does not parse as its type.
+Beside bruce-id.md Section 7.3's invariants, the Registry MUST refuse, and a Replica's CI MUST report, a `policy` which
+is not one of the Registry's Policies, or a record which does not parse as its type. That only the first Owner, or a
+process acting for them, writes an Allocation is the Owned Sequence's own check.
 
 A Block's contact is an email address because that is all the Registry needs: a way to reach the Holder, and a way to
 prove, when a request is made, that the requester is the Holder. Anyone with an address can hold a Block. An
@@ -87,9 +86,9 @@ reachable publishes a contact in its Domain's record, by choice.
   Sub-allocation, a retirement, a transfer or a change of address, and for a new Block the contact address. The Trusted
   Node checks the invariants, sends a one-time code to the address, the Block's recorded address for an existing Block,
   and requires it back before the request is decided. This document requires the proof; the mechanism MAY change.
-- **Deciding** is the Principal whom the Registry's Binding of the Policy names writing the Allocation Version, or the
-  rejection, as `issuedBy`. The checks are automatic; the decision is a person's, which is the supervision the Registry
-  keeps while it is small, and MAY pass to a process under a Policy of its own later.
+- **Deciding** is the first Owner writing the Allocation Version, or the rejection, as its Author. The checks are
+  automatic; the decision is a person's, which is the supervision the Registry keeps while it is small, and MAY pass
+  later to a process acting under a Delegation from the first Owner and citing a Policy of its own.
 - **The contact** goes in the Contacts SC with the Allocation and changes only by a verified request from the current
   address. Where that address no longer works, an Owner of the Registry MAY change it at their discretion, with a note
   in the Contacts SC. A Block whose Holder cannot be reached is merely dormant: its IDs stay valid, and it is never
@@ -130,9 +129,10 @@ specification moved to the bruce-id repository and kept only what every user of 
 ## 6. Open decisions
 
 - [x] **The Registry's own bootstrap.** Decided 10 December 2026: the Registry Domain is `1-000-000-000` and its first
-      Owner `1-000-000-001`, the specification's author, who decides Allocations under `1-000-001-000`; its Replica
-      outside GitHub is, at first, a clone on the first Owner's computer; a process takes over deciding only when a
-      Binding names it, with no change to any Allocation; the IDs it names are laid out in bruce-id.md Section 6.3.
+      Owner `1-000-000-001`, the specification's author, who decides Allocations, citing `1-000-001-000`; its Replica
+      outside GitHub is, at first, a clone on the first Owner's computer; a process takes over deciding only under a
+      Delegation from the first Owner, with no change to any Allocation (amended 11 December 2026, when the Discretion
+      Policy and `issuedBy` were dropped); the IDs it names are laid out in bruce-id.md Section 6.3.
 - [ ] **Verification mechanism.** Deferred: whether the GitHub Action sends the one-time code from the first day, or a
       maintainer does by hand until the Action is trusted.
 - [ ] **The Contacts SC in trials** is in the clear (Section 2); encryption MUST be built before the real Registry is

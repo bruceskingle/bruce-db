@@ -388,10 +388,13 @@ type SecurityContextMemberKey {
 }
 ''',
 '''
-"The forms the code knows; a Policy with none is a label."
-enum PolicyForm { DISCRETION THRESHOLD CHINESE_WALL FOREIGN_MEMBERS RETENTION REVIEW }
+"The forms the code knows, each of which a Binding can apply; a Policy with none is a label, which can only be cited."
+enum PolicyForm { THRESHOLD CHINESE_WALL FOREIGN_MEMBERS RETENTION REVIEW }
 
-"A named rule with a well-known ID (domains.md Section 5); bruce-db's are in the Registry Domain."
+"""
+A named meaning with a well-known ID (domains.md Section 5), bound by a Binding or cited by a record as the basis on
+which its Author made it; bruce-db's are in the Registry Domain.
+"""
 type Policy {
   id: BruceId!
   name: String!
@@ -400,10 +403,26 @@ type Policy {
   form: PolicyForm
 }
 
-type DiscretionParameters {
-  deciders: [BruceId!]!
-  "The sort of decision, as the publisher names it: allocation, for the Registry."
-  decision: String!
+"""
+Lets an interface hold a record of a type the schema does not define, such as a Binding of another publisher's Policy:
+it is read as the type `variant` names, with its typename and its JSON in the fields `typename` and `json` name
+(bruce-graphql's README, "Unknown variants").
+"""
+directive @bruce_allow_unknown_variants(variant: String!, typename: String!, json: String!) on INTERFACE
+
+"""
+A Domain's application of a Policy, in the Root SC or in the SC it alone concerns (domains.md Section 5). Each Policy
+form has a type implementing it with the parameters that form takes, told apart by `__typename`. A Policy published by
+anyone else has a type of its publisher's, which a Node that does not know it reads as an `UnknownBinding`: it can
+still see whether the Binding is critical, and refuses to serve the Domain if it is.
+"""
+interface Binding @bruce_allow_unknown_variants(variant: "UnknownBinding", typename: "type_name", json: "source") {
+  id: BruceId!
+  policy: BruceId!
+  "A Node which does not know the Policy must refuse to serve the Domain."
+  critical: Boolean!
+  "What is needed to change this Binding: a Threshold Binding's ID, or absent for any Owner acting alone."
+  changeRequires: BruceId
 }
 
 "The set approvals come from: the Owners, or the members of an SC holding a Permission."
@@ -413,52 +432,56 @@ type ApproverSet {
   permission: Permission
 }
 
-type ThresholdParameters {
+"A Binding of Threshold: an action needs this many approvals from the set."
+type ThresholdBinding implements Binding {
+  id: BruceId!
+  policy: BruceId!
+  critical: Boolean!
+  changeRequires: BruceId
   "The sort of action: deleteDomain, ejectOwner, grantRead, or an application's."
   action: String!
   set: ApproverSet!
   count: Int!
 }
 
-type ChineseWallParameters {
+"A Binding of Chinese Wall: no Principal may be in an SC of both sets."
+type ChineseWallBinding implements Binding {
+  id: BruceId!
+  policy: BruceId!
+  critical: Boolean!
+  changeRequires: BruceId
   left: [BruceId!]!
   right: [BruceId!]!
 }
 
-"Allowed or forbidden for the SC and the SCs under it; the nearest Binding governs (domains.md Section 5)."
-type ForeignMembersParameters {
+"A Binding of Foreign Members: allowed or forbidden for the SC and the SCs under it; the nearest Binding governs."
+type ForeignMembersBinding implements Binding {
+  id: BruceId!
+  policy: BruceId!
+  critical: Boolean!
+  changeRequires: BruceId
   securityContext: BruceId!
   allowed: Boolean!
 }
 
-type RetentionParameters {
+"A Binding of Retention: the SC's records are destroyed after the period."
+type RetentionBinding implements Binding {
+  id: BruceId!
+  policy: BruceId!
+  critical: Boolean!
+  changeRequires: BruceId
   securityContext: BruceId!
   period: Duration!
 }
 
-type ReviewParameters {
-  securityContext: BruceId!
-  reviewer: BruceId!
-}
-
-union BindingParameters =
-    DiscretionParameters
-  | ThresholdParameters
-  | ChineseWallParameters
-  | ForeignMembersParameters
-  | RetentionParameters
-  | ReviewParameters
-
-"A Domain's application of a Policy, in the Root SC or in the SC it alone concerns."
-type Binding {
+"A Binding of Review: the SC's writes are passed to the reviewer before they are admitted."
+type ReviewBinding implements Binding {
   id: BruceId!
   policy: BruceId!
-  "A Node which does not know the Policy must refuse to serve the Domain."
   critical: Boolean!
-  "The parameters the Policy's form takes; for a label, whatever its publisher defined, or nothing."
-  parameters: BindingParameters
-  "What is needed to change this Binding: a Threshold Binding's ID, or absent for any Owner acting alone."
   changeRequires: BruceId
+  securityContext: BruceId!
+  reviewer: BruceId!
 }
 ''',
 '''
@@ -570,9 +593,7 @@ type Allocation {
   allocated: Date!
   "Present once retired."
   retired: Date
-  "The Principal whose decision this Version records."
-  issuedBy: BruceId!
-  "The Policy under which it was decided."
+  "The Policy the Version cites as the basis of the decision; who decided is its Author."
   policy: BruceId!
   note: String
 }
@@ -917,16 +938,14 @@ reads its first period onwards on the phone; her other Devices and her Recovery 
 
 {G(BLOCKS[11])}
 
-The Discretion Policy as published, and the Registry's Binding of it; then AA's Review Binding for the chat:
+The Owner's Decision Policy as published, a label with no form, which the Registry's Allocations cite; then AA's
+Review Binding for the chat:
 
-{J({"id": "1-000-001-000", "name": "Discretion", "description": "A decision is made because one of the named Principals said so.",
-    "form": "DISCRETION"})}
+{J({"id": "1-000-001-000", "name": "Owner's Decision",
+    "description": "The record's Author, an Owner of the Domain or a Node acting for one, decided what it records."})}
 
-{J({"id": "1-000-010-00A", "policy": "1-000-001-000", "critical": True,
-    "parameters": {"deciders": ["1-000-000-001"], "decision": "allocation"}})}
-
-{J({"id": "Z-J70-000-00N", "policy": "1-000-001-005", "critical": True,
-    "parameters": {"securityContext": "Z-J70-000-006", "reviewer": "Z-J70-000-005"}})}
+{J({"__typename": "ReviewBinding", "id": "Z-J70-000-00N", "policy": "1-000-001-005", "critical": True,
+    "securityContext": "Z-J70-000-006", "reviewer": "Z-J70-000-005"})}
 
 {G(CIPHER_SUITE_BLOCK)}
 
@@ -974,7 +993,7 @@ The chat Sequence's Descriptor:
 {G(BLOCKS[15])}
 
 {J({"blockPrefix": "1J700000000000000000000", "reservation": "1J700000000000000000", "name": "Alice's household",
-    "status": "ALLOCATED", "allocated": "2026-12-05", "issuedBy": "1-000-000-001", "policy": "1-000-001-000"})}
+    "status": "ALLOCATED", "allocated": "2026-12-05", "policy": "1-000-001-000"})}
 
 {J({"blockPrefix": "1J700000000000000000000", "address": "bruce-id@example.com",
     "verifications": [{"time": "2026-12-05T10:02:11Z", "purpose": "new Block"}]})}
@@ -1029,8 +1048,13 @@ its type, so that a reader of example-chat.md can find it here. The compliance f
   Section 5 follows and no longer names a MAC.
 - [x] **The record envelope's `payload`** is a string of the Author's bytes, with `contentType`, `keyPeriod` and `nonce`
   beside it; no key record is named. example-chat.md follows.
-- [ ] **Unions in bruce-graphql.** `BindingParameters` and `Message` are unions, which the records generator does not
-  yet handle; it handles interfaces, told apart by `__typename` in the same way.
+- [x] **Binding is an interface** (11 December 2026), with a type for each Policy form in place of the union
+  `BindingParameters`, and `@bruce_allow_unknown_variants`, so that a Binding of another publisher's Policy is read
+  as an `UnknownBinding` whose `critical` the Node can still see; bruce-graphql's records generator handles both.
+- [x] **Discretion and `issuedBy` dropped** (11 December 2026): who decided is a record's Author, and a Policy is
+  either bound by a Binding or cited by a record (domains.md Section 5); `Allocation.policy` cites Owner's Decision.
+- [ ] **`Message`** is still a union, which the records generator does not handle; whether the wire needs it, or each
+  endpoint takes and returns one known type, is for the transport's design (replication.md Section 10).
 - [ ] **registry.md's Allocation** writes `status` as `allocated` and `private-notice`; it should follow the enum's
   spelling, `ALLOCATED` and `PRIVATE_NOTICE`.
 - [x] **CipherSuites are records** with IDs `1-000-002-000` to `1-000-002-ZZZ`, Suite 1 `1-000-002-001`; an SC names

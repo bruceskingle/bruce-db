@@ -99,10 +99,11 @@ a document, the entry says which.
   for it; distinct from its signing Keys.
 - **Foreign Member**: a member of a Security Context which is a Principal of another Domain, held under a Peering.
 - **Rule**: a property which bruce-db makes true in every Domain and which no Policy can change.
-- **Policy**: a named rule with a well-known ID, published as a record by bruce-db in the Registry Domain,
+- **Policy**: a named meaning with a well-known ID, published as a record by bruce-db in the Registry Domain,
   `1-000-001-000` to `1-000-001-ZZZ`, or by anyone in their own Domain, with a description and, where the code enforces
-  it, a form and parameters. bruce-db's are **Discretion**, **Threshold**, **Chinese Wall**, **Foreign Members**,
-  **Retention** and **Review**.
+  it, a form and parameters. It is **bound**, applied by a Binding, or **cited**, named by a record as the basis on
+  which its Author made it; one with no form is a label and can only be cited. bruce-db's are **Owner's Decision**,
+  cited, and **Threshold**, **Chinese Wall**, **Foreign Members**, **Retention** and **Review**, bound.
 - **Binding**: a Domain's application of a Policy, a signed record naming the Policy and its parameters, which binds
   everyone, Owners included, and is **critical**, so that a Node which does not know the Policy must refuse to serve, or
   not.

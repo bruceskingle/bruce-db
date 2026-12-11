@@ -1,6 +1,6 @@
 [package]
 name = "bruce-db"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "A small record store with a hash key, a sort key and a version on every record, in files, replicated between nodes"
@@ -27,3 +27,6 @@ serde_jcs = "0.2"
 unicode-normalization = "0.1"
 sha2 = "0.10"
 time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "zeroize"] }
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
+getrandom = "0.2"

@@ -47,7 +47,7 @@ Every backend gives the same operations, behind one interface, so that the code 
 
 | Operation | What it does |
 | --- | --- |
-| put | stores a record, given with the peer it came from, unless the same Version is held; says whether it stored it |
+| put | stores a record, given with the peer it came from, or merges its metadata into the same Version held |
 | get | the record at a hash key and sort key |
 | query | the records of a hash key in a range of sort keys, in order, one at a time |
 | feed | the records stored after a Cursor, in Journal order, up to a limit, leaving out what the reader may not see |
@@ -63,33 +63,89 @@ of its own. When to poll, when to fetch again and what counts as final stay with
 
 ### 3.2. Hash keys
 
-A hash key is `<Domain ID>/<Kind>/<Sequence ID>` (records.md Section 8): the record's Domain of origin, bruce-db's Kind,
-`data` for every Application Sequence, and the Sequence. A hash key names no application thing, so a store, a backup or
-a cloud operator learns nothing from it of which applications are in use.
+A hash key is `<Domain ID>/<Kind>/<Sequence ID>` (records.md Section 8): the record's owning Domain, whose SC it is in,
+bruce-db's Kind, `data` for every Application Sequence, and the Sequence. A hash key names no application thing, so a
+store, a backup or a cloud operator learns nothing from it of which applications are in use.
 
-A Sequence's ID is its Descriptor's Absolute ID, a Type 1 ID made by the Node which made the Sequence: that Node's Base
-ID followed by a Suffix of the store's generation and the Journal's number (bruce-id.md Section 8). Every Sequence one
-Node makes therefore shares its leading characters, and only the trailing ones vary. A layout which splits by leading
-characters would put them all in one directory; the file backend splits by trailing characters (Section 4.1). DynamoDB
-places an item by a hash of its whole partition key, so it spreads them either way.
+A backend spreads hash keys by a function of the whole key, never by the characters of the IDs within it. DynamoDB
+places an item by an internal hash of its partition key; the file backend places a Sequence's directory by a CRC32 of
+its hash key (Section 4.1). Neither assumes anything of how the IDs in a key were allocated, which is what makes the
+spread even for every kind of ID: a Sequence's ID may be a Type 1 Version ID, whose leading characters are its Node's,
+or the Compound ID of one of bruce-db's indexes (domains.md Section 6), whose trailing characters are the index's and
+the same for every owner, and IDs allocated in order from a sub-Block step by however many IDs each thing made between
+them uses.
 
 ### 3.3. Sort keys
 
-A sort key orders a Sequence's records and ends with the Version's Absolute ID, so that each Version has a key of its
-own and storing a Version already held is a put of the same key with the same bytes, which changes nothing:
+A sort key orders a Sequence's records and ends with the record's ID, or for an Observation is its ID's Index, the rest
+of the ID being its hash key's, and where several records share it, their signing Key's ID, so that each record has a
+key of its own and storing a Version already held is a put of the same key, which changes the value in nothing and
+merges the metadata, as below:
 
 - a Descriptor is at `-`, first;
-- an Observation held inline, and a Version in a Version Sequence, at `<Version Time>/<Absolute ID>`, so that a range of
-  time is a range of keys;
-- an entry of an Application Sequence whose DataSetType orders it otherwise, at `<the DataSetType's key>/<Absolute ID>`.
+- an entry of an Application Sequence at `<sort key>/<Version ID>`, the sort key being the one its submission gives
+  (records.md Section 3.2), so that a range of slots is a range of keys;
+- an Observation, in its Observation Sequence, whose hash key is `<Domain ID>/data/<Base ID>` (records.md Section 2.2),
+  at its ID's Index, one record for each Observation, the winner of the standard tie-break among those the store has
+  been given (records.md Section 6.3);
+- a Version in a Version Sequence, whose hash key is `<Domain ID>/<Kind>/<Object ID>` (records.md Section 5.1), at
+  `v/<Version ID>`, and each of its Object's heads at `head/<Version ID>`, an entry naming the Version; a compound
+  Object's first Versions, which share their ID, at `v/<Version ID>/<signing Key ID>` and `head/<Version ID>/<signing
+  Key ID>`.
 
-Because the key holds the Absolute ID, a store keeps every Version it is given, and which is an Object's head is the
-Sequence's ConflictResolutionPolicy's to say, at read. Under the Ordered policy a store MAY drop Versions which are not
-the head when it compacts (Section 4.3); under KeepAll it MUST NOT.
+Because the key holds the Version ID, a store keeps every Version it is given. Which is an Object's current Version is
+the standard tie-break's to say, at read, from the heads (records.md Section 6.1), never from the order of keys, since
+Version IDs from different Nodes are in no order of time. A put of a Version into a Version Sequence writes its head
+entry and deletes those of the Versions it names as Predecessors, in the same transaction as the record, and writes no
+head entry for a Version which a Version already held names as a Predecessor; the current Version is then a query of
+`head/`, a few entries, whatever the length of the Object's history. An Observation is one record, at one sort key. A
+store MAY drop the records records.md Section 6 allows when it compacts (Section 4.3).
+
+A put of a record already held, the same key with the same submission bytes, merges the metadata as records.md Section
+3.1 says: it adds the Notarisations the store lacks and removes none. In the file backend the merged record is a new
+line in the Journal, which compaction folds into the line it replaces, so that each Notarisation added costs one line.
+
+A put of an Observation's record at a key which holds one replaces it if the new record wins the standard tie-break, and
+is otherwise dropped, or kept in a Domain Exception's report where the SC's policy is Resolve, so that the order in
+which records arrive does not matter. A record with the same Key and `signedAt` as the one held and different submission
+bytes is a duplicate, a Domain Exception whatever the policy (records.md Sections 2.7 and 6.4).
+
+### 3.4. The Record Index
+
+The Record Index (records.md Section 2.7) is a Kind of its own, at hash key `<Domain ID>/id/<Base ID>` and sort key the
+ID, where the Base ID is the ID's own, or the ID itself for a Simple ID (bruce-id.md Section 4.2): every Version a Node
+writes under one Base ID is in one hash key, in the order issued. An entry holds the record's hash key and sort key,
+about 340 bytes as a line of the file backend. An Observation's entry would name only what its ID gives, its Observation
+Sequence and its Index, and a Node MAY leave it out, as every Node does for now (records.md Section 2.7). A capture
+device, whose roughly 9,400 records a day are all Observations (example-smart-home.md Section 2), then writes almost no
+entries, and a 32 GB card holds 7.4 years of its records; an entry for each Observation would add about 3.2 MB a day to
+their 11.8 MB, cutting that to about 5.8 years. An earlier version of this document kept a record's Content Hash in its
+entry too, 456 bytes in all, and an entry for every Observation.
+
+- **A put** writes the entry in the same transaction as the record, conditional on the entry not existing; where the
+  entry exists, the store compares the new record's submission bytes with those of the record it names: the same bytes
+  are a Version already held, and different ones a duplicate ID, or a re-encryption, which replaces the entry, where the
+  record names the held record's signing time as the one it re-encrypts.
+- **One read.** An ID's Type and Base ID say which kind of record it can be (records.md Section 2.7), so a put checks
+  for a duplicate in one place, which it reads anyway: a Version's entry here, which it writes conditionally, or an
+  Observation's or an Exception's own place, which it reads to apply the standard tie-break. Whether a Base ID is an
+  Observation Sequence's ID is known from memory, from the Descriptors the Node holds.
+- **In the file backend** the entry is a line in the Journal like any record's, so the check reads the hash key's
+  files, as a put of a record does.
+- **In DynamoDB** the condition is atomic within a table and a region. A table replicated between regions as a global
+  table resolves concurrent writes to one item by keeping the last, which would replace one duplicate with the other
+  unseen: the index MUST NOT rely on global tables, and a Domain served from several regions detects duplicates
+  between them at Replication, as between any two Trusted Nodes (exceptions.md Section 5.1). DynamoDB charges a write by
+  the started kilobyte, so an entry costs as much as a small record; a backend MAY copy a small record into its entry,
+  to save the second read.
 
 ## 4. The file backend
 
 ### 4.1. Layout
+
+A file store's root, the directory of Domains, is named `bruce-db` by convention, which the library gives as a constant,
+so that a store sits beside whatever else is in the same place, such as the files of an older store on a capture
+device's card, without touching it.
 
 ```
 <root>/<Domain ID>/
@@ -97,19 +153,22 @@ the head when it compacts (Section 4.3); under KeepAll it MUST NOT.
   state.json                                   the layout's settings, the store's generation, the Journal's state
   journal/2026-12-10T07.jsonl                  the records of an hour, in Journal order
   journal/kept/2026-12-07T07.jsonl             hours already compacted, kept for readers catching up
-  <Kind>/<last two characters>/<Sequence ID>/
+  <Kind>/<split>/<Sequence ID>/
     -.jsonl                                    the Descriptor and records whose sort keys have no date
     2026/12/10.jsonl                           records whose sort keys start with a date: a file a day
-  blobs/<last two characters>/<Blob ID>        a Blob
+  blobs/<split>/<Blob ID>                      a Blob
   damaged.json                                 where damage was found, for repair (replication.md Section 7.3)
 ```
 
 - **Names are Canonical IDs**, whose alphabet has digits and capitals only, so that a name survives a file system which
   keeps case but ignores it, as macOS's and FAT's do; a 53-character Type 1 ID is well within a name's limit.
-- **Directories are split by the last two characters** of the Sequence's or Blob's ID, 1,024 directories, the low
-  bits of the Journal's number, which spread evenly whichever Node made the Sequence. The number of characters is a
-  setting of the store, two by default, recorded in `state.json` when the store is made; changing it is a rebuild by
-  Full Copy from a Replica. Appendix A.1 gives the reasons and the limits on FAT32.
+- **Directories are split by a CRC32 of the hash key**, as DynamoDB places an item by a hash of its partition key:
+  `<split>` is the low ten bits of the CRC32 (IEEE, the checksum of every line, Section 4.5) of the hash key's bytes, or
+  of a Blob's Canonical ID, written as two characters of the Bruce ID alphabet, 1,024 directories. Which function and
+  how many bits are settings of the store, recorded in `state.json` when the store is made as `{"function": "CRC32",
+  "bits": 10}`, so that the default can change without breaking a store made before; a store whose function the code
+  does not know is refused, never guessed, and moving a store to another is a rebuild by Full Copy from a Replica.
+  Appendix A.1 gives the reasons and the limits on FAT32.
 - **A file a day** holds a dated Sequence's records for that day, in sort key order, one line a record; the year and
   month directories are the Volumes' (Section 4.4).
 
@@ -143,10 +202,15 @@ file again.
 ### 4.4. Volumes
 
 A Volume is a Sequence's records for one month of its sort key's date, and a Sequence's records with no date are a
-Volume of their own (records.md Section 5.3). It is the unit in which a Full Copy walks, a device drops what a Replica
-holds, and a Retention Policy destroys. A store keeps, for each Volume, the highest Journal number compaction has put
-into it, so that a Full Copy which outlasts the kept Journal copies again only the Volumes which moved, and two stores
-can be compared a Volume at a time. A store records each Volume it has dropped (replication.md Section 7.1).
+Volume of their own (records.md Section 5.3). It is the unit in which a Full Copy walks and a device drops what a
+Replica holds. It is not what retention deletes: a record is deleted at its expiry, in whichever Volume it is
+(protection.md Section 6.6). A Node finds what has expired by a slow scan, a Volume at a time, at little cost, and a
+store keeps for each Volume the earliest expiry in it, so that the scan passes over a Volume with nothing due. On
+DynamoDB an item's TTL attribute is set from its expiry, and DynamoDB deletes it; since the current Version's expiry is
+its Object's, a put of a Version with an expiry sets it on the Object's other Versions' items too. A store keeps, for
+each Volume, the highest Journal number compaction has put into it, so that a Full Copy which outlasts the kept Journal
+copies again only the Volumes which moved, and two stores can be compared a Volume at a time. A store records each
+Volume it has dropped (replication.md Section 7.1).
 
 ### 4.5. Lines
 
@@ -170,8 +234,8 @@ record is then missing until a peer repairs it.
   PSRAM MUST NOT open a store; it fails cleanly instead.
 - **Files.** A FAT mount allows few files open at once, four by default, so the engine keeps at most one open while
   compacting. Long file names MUST be enabled, with a maximum of 255.
-- **The clock** MUST be set, by SNTP, before anything is put, since a record's Version Time and the Journal's hours come
-  from it.
+- **The clock** MUST be set, by SNTP, before anything is put, since a record's signing time, its sort key where that is
+  a slot, and the Journal's hours come from it.
 - **Logging** is with the `log` macros, never `println!`, which a device with no computer on its USB port cannot take.
 - **FAT32** is the format a device's card is given, so that the card can be read in a computer; the card's controller
   levels wear, and the Journal's appends suit it.
@@ -232,21 +296,13 @@ done again from the start: what it had put is put again, which changes nothing.
 ## 8. Bringing in a store of the earlier design
 
 An application which kept its data before it moved to bruce-db, as Bruce's Smart Home did in bruce-db 0.4.0, brings it
-in as new records, admitted like any other. The difficulty is the Key: a record is verified against a Key current at
-its Version Time when a Node writes it as its own Author (protection.md Section 4.1), and a reading from 2024 has a
-Version Time from before any Key existed.
-
-The Domain is therefore founded with a **start date** no later than the oldest record to be brought in (domains.md
-Section 2.4), so that the founding Node's Key, and its Serve on the Root SC, are in force from then. The application's
-Node then writes each old record as its own Author, with the Version Time of the thing observed, signed with its own
-Key, as it writes a new reading: no Notarisation, no Principal made for the import, and nothing which differs from a
-record written today but its date. What captured the data first, a device's name and firmware, stays in the payload,
-as it was. The import writes into new Sequences and leaves the old store as it was until the import is complete
+in as new records, admitted like any other. The application's Node writes each old record as its own Author, now, signed
+with its current Key, as it writes a new reading: its signing time is today's, and the time of the thing observed is in
+its ID, the Index of a Timestamped ID, which is its sort key, as for any reading (records.md Sections 2.2 and 3.2).
+Nothing is dated before the Key which signs it, so an import needs nothing dated in the past, and the import makes no
+Notarisation and no Principal of its own. What captured the data first, a device's name and firmware, stays in the
+payload, as it was. The import writes into new Sequences and leaves the old store as it was until the import is complete
 (Section 7).
-
-A start date gives a leaked Key of the founding Node a longer past in which it could sign a record and date it, back to
-the start date rather than to the Founding. That is the exposure of any Key over its own life, no worse than a Notary's
-Key, whose time is equally its own claim, and it is ended the same way, by rolling the Key.
 
 ## 9. Space used
 
@@ -259,17 +315,20 @@ not replicate; a breakdown is then a read of those totals, and a full scan of th
 
 For checking against the masters, this document departs from them as follows:
 
-- Paths are Canonical IDs, not hex, and directories are split by an ID's last two characters, not its first, since a
-  Sequence's ID is a Type 1 ID whose leading characters are its Node's.
-- A record's sort key ends with its Absolute ID, so a store keeps every Version and the ConflictResolutionPolicy
-  chooses the head at read; design.md's version string and "newest version wins" at put are gone.
+- Paths are Canonical IDs, not hex, and directories are split by a CRC32 of the hash key, not by an ID's first two
+  characters, since no characters of an ID spread evenly for every kind of ID (Appendix A.1).
+- A record's sort key ends with its Version ID, so a store keeps every Version and the standard tie-break chooses the
+  head at read; design.md's version string and "newest version wins" at put are gone.
 - Volumes are a Sequence's month, not a store's year.
 - Notarisations are kept in the record's metadata on its line (records.md Section 11's open decision, settled here).
 - The store's ID in `state.json` is replaced by the generation in the Node's record.
 - A board without PSRAM fails cleanly rather than open a store.
 - The DynamoDB table holds Lane entries and summaries as items of their own, not a secondary index.
-- A store of the earlier design is brought in by founding the Domain with a start date before its oldest record and
-  writing the records as the Node's own (Section 8).
+- A store of the earlier design is brought in by writing its records as the Node's own, signed now, with their slots as
+  sort keys (Section 8). An earlier version of this document founded the Domain with a start date before the oldest
+  record, which the signing time made unnecessary and which is now gone (domains.md Section 2.4).
+- A Version Sequence keeps its Object's heads beside its Versions, so that the current Version is found from the graph
+  of Predecessors, not from the order of keys; a put of a Version already held merges its metadata (Section 3.3).
 - foundations.md Appendix A.2, directories on FAT, is Appendix A.1 here, updated for the new names.
 
 ## 11. Open decisions
@@ -287,8 +346,8 @@ For checking against the masters, this document departs from them as follows:
 
 **The question.** A file store splits a Kind's Sequences into directories by two characters of their IDs. Is that
 enough to keep directories small on an SD card, should the split be configurable, and does FAT have hard limits to
-respect? Analysed 2 December 2026 as foundations.md Appendix A.2; revised 10 December 2026 for Canonical names and the
-split by trailing characters.
+respect? Analysed 2 December 2026 as foundations.md Appendix A.2; revised 10 December 2026 for Canonical names, and
+12 December 2026 for the split by a CRC32 of the hash key.
 
 **The file system.** The capture devices mount their cards with ESP-IDF's FatFs, with long file names on and a maximum
 name of 255. Bruce's Smart Home reformats a large card as FAT32 before a device uses it, so FAT32 is the only variant to
@@ -305,10 +364,25 @@ time, from the start, on every open and every create. A directory of 1,000 names
 seconds. Hundreds of names in a directory is comfortable, a few thousand tolerable. With 1,024 directories a store on a
 card is comfortable to several hundred thousand Sequences. Smart Home has a few hundred a Domain.
 
-**Which characters.** A Sequence's ID is a Type 1 ID: the Node's Base ID, then a Suffix of the generation and the
-Journal's number. Its leading characters are the same for every Sequence one Node makes, so a split by them puts a
-Node's Sequences in one directory. The last two characters are the low ten bits of the Journal's number when the
-Descriptor was stored, which spread evenly.
+**Not characters of the ID, but a function of the key.** The split was first by two characters of the Sequence's ID:
+by its leading characters, which are its Node's and the same for every Sequence the Node makes; then, from 10 December
+2026, by its trailing ones, the low bits of a Type 1 ID's Journal number, which do spread. Both assumed one kind of ID
+and one way of allocating it. The indexes' Sequence IDs (domains.md Section 6), Compound IDs of an owner and an index,
+broke the second the day they were made: their trailing characters are the index's, so every SC's Memberships fell in
+one directory. Choosing other characters, the owner's, would have fixed that case and left the assumption: IDs
+allocated in order from a sub-Block step by however many IDs each thing made between them uses, and a step of 4 would
+have used a quarter of the directories. Bruce chose on 12 December 2026 to split, as DynamoDB places an item, by a
+function of the whole hash key, which fixes the problem with no assumption about IDs and no side effect on them.
+
+**Why CRC32.** The split needs an even spread, nothing more: not resistance to collisions, since ten bits are found by
+trial whatever the function, and not secrecy. CRC32 is already in the store, as the checksum of every line, costs a
+table lookup a byte, and on the shapes of key bruce-db makes spread better than SHA-256, being linear, so that keys
+counting up are spread more evenly than at random. Measured on 10,000 keys over 1,024 directories, where a random spread
+would put at most about 20 in one: Memberships indexes of owners stepping by 1, 4, 32 and 1,024, every directory used
+and at most 16 to 18 in one; three indexes each of 3,333 owners, at most 17; Type 1 Sequence IDs whose Indexes step by
+1 and by 1,024, at most 14 and 15. SHA-256 gave at most 19 to 23. The split by trailing characters put all 10,000
+Memberships indexes in one directory, and IDs stepping by 4 in 256. The cases are a test of the store, so that a change
+of function cannot spread worse unnoticed.
 
 **Clusters bite before entries do.** Every file and directory costs at least a cluster, 32 KB on a 32 GB FAT32 card. A
 Sequence is a directory, a year, a month and a file, about four clusters. A family tree of 100,000 people would fill
@@ -316,6 +390,7 @@ Sequence is a directory, a year, a month and a file, about four clusters. A fami
 several Sequences into one file, as git packs loose objects, not a deeper split.
 
 **Constraint.** The file store's layout is a per-store setting recorded in `state.json` when the store is made,
-splitting by the last two characters of an ID by default, never a property of a Sequence or of the database; changing
-it is a rebuild from a Replica. Directories are designed to hold hundreds of names, never more than a few thousand, on
-FAT32. A Domain with more than a few hundred thousand Sequences on a card needs packing, a further layout setting.
+splitting by the low ten bits of a CRC32 of the hash key by default, never a property of a Sequence or of the database;
+changing it is a rebuild from a Replica. Directories are designed to hold hundreds of names, never more than a few
+thousand, on FAT32. A Domain with more than a few hundred thousand Sequences on a card needs packing, a further layout
+setting.

@@ -30,8 +30,8 @@ wire, held in one fixed-width form in a store (bruce-id.md Section 3.3); Type 0 
 form. Anything signed, a submission or a statement, is carried as one JSON text in a string field with its signature
 beside it, and a payload as a string of bytes (Section 3); the schema gives each text's shape as a type, and the
 examples show the text pretty-printed beside the envelope which carries it. A message on the wire carries `__typename`
-first, naming its type in Section 7, as bruce-graphql tells the types of an interface or union apart. The examples are
-the objects of [example-chat.md](example-chat.md), whose Content Hashes are real. Terms in capitals are defined in the
+first, naming its type in Section 7, as bruce-graphql tells the types of an interface apart. The examples are the
+objects of [example-chat.md](example-chat.md), whose Content Hashes are real. Terms in capitals are defined in the
 [glossary](glossary.md).
 
 ## 2. Scalars and shared types
@@ -130,9 +130,9 @@ type Submission {
   acting in the Author's name, which holds a Delegation and signs where the Author did not (domains.md Section 3.4).
   """
   actor: BruceId
-  "Present for a later Version of a made Object, or any Version of an observed or a compound Object; absent otherwise."
+  "The Object's ID, for a Version of an Object, equal to the Version ID for its first Version; absent for an Observation."
   objectId: BruceId
-  "Absolute IDs of the Versions this one was made from; empty for a first Version."
+  "Version IDs of the Versions this one was made from; empty for a first Version."
   predecessors: [BruceId!]!
   versionTime: Time!
   "What the payload's bytes are: a media type, such as application/json."
@@ -347,7 +347,7 @@ type Metadata {
 type StoredRecord {
   "<Domain of origin>/<Kind>/<Sequence ID> (records.md Section 8)."
   hashKey: String!
-  "The Version Time, then the Absolute ID."
+  "The Version Time, then the Version ID."
   sortKey: String!
   value: Version!
   metadata: Metadata!
@@ -431,8 +431,6 @@ type Domain {
   blocks: [String!]!
   "The Root SC, an ordinary SecurityContext (Section 4.4) whose CipherSuite this record follows; the Block's third ID."
   rootSecurityContext: BruceId!
-  "The start date from which the Founding's records are in force, when earlier than the Founding (domains.md 2.4)."
-  since: Time
   endpoints: [Endpoint!]!
 }
 ```
@@ -585,9 +583,9 @@ signing and wrapping Keys:
 ```graphql
 """
 A Subject's permission for an Actor to act in its name when the Subject is away, in the Subject's SC, signed by it
-(domains.md Section 3.4). A machine acting on its own account acts as its own Node and needs none.
+(domains.md Section 3.4). A machine acting on its own account acts as its own Node and needs none. Its Object ID is the
+Compound ID of (subject, actor).
 """
-"A Subject's permission to an Actor (domains.md Section 3.4). Its Object ID is the Compound ID of (subject, actor)."
 type Delegation {
   subject: BruceId!
   actor: BruceId!
@@ -633,7 +631,7 @@ type SecurityContext {
 
 """
 The start of one key period of an encrypted SC, written by the Admin's Client which started it (protection.md Section
-6.2). Its Object ID is the Type 1 ID of the SC with the period's number as Suffix.
+6.2). Its Object ID is the Type 1 ID of the SC with the period's number as Index.
 """
 type KeyPeriod {
   securityContext: BruceId!
@@ -932,8 +930,10 @@ Suite 1, as bruce-db publishes it in the Registry Domain (protection.md Section 
 ### 4.6. Node
 
 ```graphql
-"A Node of the Domain, in the Domain's Nodes index (domains.md Section 6)."
-"A Trusted Node's record (domains.md Section 2.1). Its Object ID is the Compound ID of (domain, principal)."
+"""
+A Trusted Node's record, in the Domain's Nodes index (domains.md Sections 2.1 and 6). Its Object ID is the Compound ID
+of (domain, principal).
+"""
 type Node {
   domain: BruceId!
   "The Principal whose Keys sign its records."
@@ -1073,12 +1073,12 @@ BB's record of the Peering with AA (example-chat.md Section 5), and its pool:
 ### 4.8. Descriptor
 
 ```graphql
-enum SequenceType { VERSION APPLICATION }
+enum SequenceType { VERSION APPLICATION OBSERVATION }
 enum DataSetType { SINGLE_RECORD LIST ORDERED_LIST MONTHLY MONTHLY_FIXED_SLOT MULTI_QUERY }
 enum ObjectIdentification { MADE OBSERVED }
 enum ConflictResolutionPolicy { ORDERED KEEP_ALL }
 
-"A Sequence's first record, at sort key - (records.md Section 5.4). The Sequence's ID is its Absolute ID."
+"A Sequence's first record, at sort key - (records.md Section 5.4). The Sequence's ID is its Version ID."
 type Descriptor {
   securityContext: BruceId!
   sequenceType: SequenceType!
@@ -1228,20 +1228,30 @@ type StatusChange {
 ## 7. Messages on the wire
 
 The messages between a Client and a Trusted Node, between a Trusted Node and a compliance function, and between a
-Trusted Node and a relay, are never stored. Each is one of the `Message` union and carries `__typename` first, naming
-its type, so that a reader of example-chat.md can find it here. The compliance function's answer is a `Review` (Section
-3.2), sent as a message.
+Trusted Node and a relay, are never stored. Those between a Client, a Trusted Node and a compliance function implement
+the `Message` interface and carry `__typename` first, naming their type, so that a reader of example-chat.md can find it
+here. The compliance function's answer is a `Reviewed`, carrying its `Review` (Section 3.2). A relay is asked with
+`Changes` and answers with `Shard`s, each of one type, which need no `__typename`.
 
 ```graphql
+"""
+A message between a Client, a Trusted Node and a compliance function, about one submission, which its Content Hash
+names; each type is told apart by `__typename`. A relay's exchange, Changes and the Shards which answer it, is not one:
+its request and its answer are each of one type.
+"""
+interface Message {
+  contentHash: BruceId!
+}
+
 "A Client's submission (perimeters.md Section 4.1): the submission text and the Author's signature over its bytes."
-type Submit {
+type Submit implements Message {
   contentHash: BruceId!
   submission: SignedText!
   signature: Signature!
 }
 
 "The Trusted Node's answer on admission: the identifiers it assigned and its Notarisation."
-type Accepted {
+type Accepted implements Message {
   contentHash: BruceId!
   absoluteId: BruceId!
   objectId: BruceId!
@@ -1249,18 +1259,27 @@ type Accepted {
 }
 
 "The Trusted Node's answer on refusal: the check which failed, or what the reviewer said."
-type Rejected {
+type Rejected implements Message {
   contentHash: BruceId!
   reason: String!
 }
 
 "The Trusted Node's request to the compliance function (perimeters.md Section 5): the submission as submitted."
-type ReviewRequest {
+type ReviewRequest implements Message {
   contentHash: BruceId!
   domain: BruceId!
   securityContext: BruceId!
   submission: SignedText!
   signature: Signature!
+}
+
+"""
+The compliance function's answer (perimeters.md Section 5): its Review, as the Notary carries it in its statement, in
+an envelope of its own, so that the Review itself carries no `__typename`.
+"""
+type Reviewed implements Message {
+  contentHash: BruceId!
+  review: Review!
 }
 
 "A pull from a relay or a peer: everything in the Peering's feed after a sequence number."
@@ -1306,11 +1325,9 @@ type Shard {
   "Present where the Peering names a pool; over the same bytes as the signature."
   tag: Tag
 }
-
-union Message = Submit | Accepted | Rejected | ReviewRequest | Review | Changes | Shard
 ```
 
-The examples are in example-chat.md: `Submit` in Section 2, `ReviewRequest`, `Review` and `Rejected` in Section 3,
+The examples are in example-chat.md: `Submit` in Section 2, `ReviewRequest`, `Reviewed` and `Rejected` in Section 3,
 `Accepted` in Section 4, `Shard` in Section 6 and `Changes` in Section 7.
 
 ## 8. Changes to make in the prose, and open decisions
@@ -1348,8 +1365,9 @@ The examples are in example-chat.md: `Submit` in Section 2, `ReviewRequest`, `Re
   as an `UnknownBinding` whose `critical` the Node can still see; bruce-graphql's records generator handles both.
 - [x] **Discretion and `issuedBy` dropped** (11 December 2026): who decided is a record's Author, and a Policy is
   either bound by a Binding or cited by a record (domains.md Section 5); `Allocation.policy` cites Owner's Decision.
-- [ ] **`Message`** is still a union, which the records generator does not handle; whether the wire needs it, or each
-  endpoint takes and returns one known type, is for the transport's design (replication.md Section 10).
+- [x] **`Message` is an interface** (11 December 2026), not a union, with `contentHash` the field every message shares;
+  the compliance function answers with `Reviewed`, so that a stored Review carries no `__typename`, and a relay's
+  `Changes` and `Shard` are not Messages.
 - [ ] **registry.md's Allocation** writes `status` as `allocated` and `private-notice`; it should follow the enum's
   spelling, `ALLOCATED` and `PRIVATE_NOTICE`.
 - [x] **CipherSuites are records** with IDs `1-000-002-000` to `1-000-002-ZZZ`, Suite 1 `1-000-002-001`; an SC names

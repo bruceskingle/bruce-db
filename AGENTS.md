@@ -7,14 +7,22 @@ when the design changes. [docs/design.md](docs/design.md) and [docs/foundations.
 earlier design, kept for checking against and superseded wherever a document covers their subject: don't build from
 them, and don't change them.
 
-The code in `src/` is still the earlier design's (0.4.0, which Bruce's Smart Home uses) and is to be rebuilt to the
-documents.
+The code in `src/` is being rebuilt to the documents on v0.5.0. The new design's modules are `records` (generated from
+the schema), `scalars`, `record` (submitting, admitting and checking a record), `index`, `founding`, `keystore` and
+`storage` (the file backend); `file.rs`, `item.rs`, `security.rs`, `backend.rs` and `key.rs` are still the earlier
+design's (0.4.0, which Bruce's Smart Home uses), and go once the new code replaces them.
 
 ## Building
 
 - Std only, no async runtime: it must build for ESP-IDF targets as well as macOS, Linux and Windows, so no
   dependency may need an OS feature ESP-IDF lacks.
 - `cargo build` and `cargo test`. Format with `cargo fmt`, see `rustfmt.toml`; `cargo fmt --check` should pass.
+- The command line, `bruce-db`, is behind the `cli` feature, so that a device's firmware does not build it:
+  `cargo run --features cli -- found-registry --dir <a new directory> --founder <name> --device <name>` founds a trial
+  Registry, and `list` and `check` read one. Trials are made in local files only, never published or committed.
+- [browser/](browser/) is a desktop Dioxus app for looking at a store, a workspace of its own so that the library's
+  CI, on Linux without a desktop's libraries, does not build it. Run it with `dx run -- <trial directory>` from that
+  folder, not `cargo run`, whose window opens empty. Its `deny.toml` adds the Dioxus crates Bruce approved.
 - `cargo deny check` should pass: a new dependency outside the licences rule, see the README and `deny.toml`, fails
   until it is approved and listed there by crate.
 - It is published to crates.io, so a published version can never be changed or removed. Do not publish; the
@@ -28,7 +36,10 @@ script and running it again, never by editing the Markdown, which the next run w
 - [docs/example-chat.md](docs/example-chat.md), by `python3 docs/tools/chat.py`, from real objects, so that every
   Content Hash is the real hash of the text it names.
 - [docs/record-types.md](docs/record-types.md), by `python3 docs/tools/record_types.py`, whose examples are the chat
-  example's objects; it runs `chat.py` itself, so it rewrites both documents.
+  example's objects; it runs `chat.py` itself, so it rewrites both documents. It also writes the schema alone,
+  [graphql/records.graphql](graphql/records.graphql), from which build.rs generates the record types, `records::*`,
+  and every example with its type, `tests/record_examples.json`, which `tests/records.rs` reads as that type. Run it
+  after changing the schema, and commit all four files together.
 
 Both run from any folder and need nothing beyond Python 3's standard library.
 

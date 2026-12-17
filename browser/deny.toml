@@ -1,0 +1,77 @@
+# The browser's licence rules: bruce-db's own, see ../deny.toml, and the Dioxus crates Bruce approved for desktop apps.
+# Made by bruce-method-release's setup from its deny.toml template, except for this repository's approvals and ignored
+# advisories below, which setup keeps. Change the template, or this repository's hooks, not this file: setup replaces
+# it, and the release checks fail while it differs.
+#
+# cargo-deny's checks, run with `cargo deny check`: the licences of every crate in the build, the advisories against
+# them, and where they come from.
+
+[graph]
+all-features = true
+
+[licenses]
+# The licences approved for every crate: MIT and Apache-2.0, alone or as a choice; MPL-2.0, for a crate used unmodified;
+# Unicode-3.0, the Unicode Consortium's MIT-like licence for its tables; ISC and BSD-3-Clause; CDLA-Permissive-2.0, for
+# data such as Mozilla's root certificates; CC0-1.0, a dedication to the public domain; and BSL-1.0, the Boost licence,
+# which asks for its notice only with source. The notice of each but MIT, Apache-2.0, CC0-1.0 and BSL-1.0 goes in the
+# third-party notices. Any other licence fails until it is approved for a crate and listed below, with what pulls it in.
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "ISC",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "CC0-1.0",
+    "BSL-1.0",
+]
+confidence-threshold = 0.9
+# The list is the same in every repository, so a licence which no crate in this one has is not reported.
+unused-allowed-license = "allow"
+
+exceptions = [
+    # This repository's approvals, which setup keeps: each crate, the licences approved for it, and what pulls it in.
+    # Permissive crates which Dioxus pulls in, approved by Bruce on 13 Nov 2026 for Smart Home and Quiz Party, and the
+    # same crates here. A new crate under one of these licences still needs approving, by name, before it is added.
+    # BSD-2-Clause, AVIF decoding in the image crate, which dioxus-desktop pulls in.
+    { crate = "av1-grain", allow = ["BSD-2-Clause"] },
+    { crate = "rav1e", allow = ["BSD-2-Clause"] },
+    { crate = "v_frame", allow = ["BSD-2-Clause"] },
+    # Zlib, Dioxus's core.
+    { crate = "const_format", allow = ["Zlib"] },
+    { crate = "const_format_proc_macros", allow = ["Zlib"] },
+    { crate = "konst", allow = ["Zlib"] },
+    { crate = "konst_macro_rules", allow = ["Zlib"] },
+    { crate = "slotmap", allow = ["Zlib"] },
+    # (MIT OR Apache-2.0) AND NCSA, LLVM's fuzzer, through rav1e, and Apache-2.0 WITH LLVM-exception, through cfg-expr.
+    { crate = "libfuzzer-sys", allow = ["NCSA"] },
+    { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    # Pulled in by sha2, through digest.
+    { crate = "generic-array", allow = ["MIT"] },
+    # Pulled in by serde_json, which formats numbers with it.
+    { crate = "zmij", allow = ["MIT"] },
+    # Unlicense OR MIT, pulled in by serde_json.
+    { crate = "memchr", allow = ["MIT"] },
+    # The end of this repository's approvals.
+]
+
+[advisories]
+# RustSec's advisories: a vulnerable crate fails, an unmaintained one is a warning, so that it is seen.
+unmaintained = "workspace"
+ignore = [
+    # This repository's ignored advisories, which setup keeps: each one, and why it does not apply or cannot be fixed.
+    # curve25519-dalek's AVX-512 backend miscomputes scalar multiplication; every version to 5.0.0 is affected, and
+    # ed25519-dalek 2 needs ^4. In 4.1.3 that backend is used only by a nightly build on a CPU with AVX-512 IFMA, and
+    # bruce-db is built with stable Rust, so the backend is never compiled. Remove once ed25519-dalek allows a fix.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only, used only by nightly builds; built with stable" },
+    # The end of this repository's ignored advisories.
+]
+
+[bans]
+# Several versions of one crate in the build are shown, to be tidied when they can be.
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

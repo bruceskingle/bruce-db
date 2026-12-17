@@ -6,9 +6,9 @@ message and record is shown pretty-printed, although on the wire and in the stor
 which is all records.md Section 2.5 asks of a signed text; this example keeps members in the order the schema declares
 them. Every member of every object is shown. Only the bytes of a signature, a tag and a Shard's data are abbreviated
 with …, since they hold no structure and cannot be real without keys; every Content Hash is real, the Type 5 ID of the
-SHA-512 digest of the bytes it names, which a reader can recompute from the text shown. Each message carries
-`__typename` first, naming its type in record-types.md Section 7. Terms in capitals are defined in the
-[glossary](glossary.md).
+SHA-512 digest of the bytes it names, which a reader can recompute from the text shown. Each message to or from a Client
+or a compliance function carries `__typename` first, naming its type in record-types.md Section 7. Terms in capitals are
+defined in the [glossary](glossary.md).
 
 ## 1. The story
 
@@ -81,13 +81,13 @@ Security Context's CipherSuite, so no record names an algorithm. The submission 
 }
 ```
 
-The submission carries no Object ID because a chat message is a made Object and this is its first Version; the Trusted
-Node will assign one. A reply or an edit would carry the Object ID it belongs to and the Absolute ID it was made from as
+The submission carries no Object ID because a chat message is a new Object and this is its first Version; the Trusted
+Node will assign one. A reply or an edit would carry the Object ID it belongs to and the Version ID it was made from as
 its Predecessor. The application names the submission by its Content Hash, the Type 5 ID of the SHA-512 digest of the
 text's 282 bytes: the bytes of the text itself, the value of the `submission` string, never of the escaped form in which
 the message below shows it. It sends a `Submit` message to AA's Trusted Node: the text, the signature beside it, and the
 hash. This is the first signature envelope: the signed text is the `submission` member, a string, and the signature over
-it stands beside it, never inside it. There is no Absolute ID yet.
+it stands beside it, never inside it. There is no Version ID yet.
 
 ```json
 {
@@ -127,7 +127,7 @@ a `ReviewRequest`: the submission exactly as submitted, with the Domain and the 
 The compliance function reads the payload, decides, and composes a `ReviewStatement` naming the submission by its
 Content Hash, itself as reviewer, and its decision. That statement is the second signature envelope: the function signs
 its bytes with its own Key, so that the approval is the reviewer's own statement and not the Node's report of it, and
-answers with a `Review`, the statement text with the signature beside it. The statement text is:
+answers with a `Reviewed` carrying its `Review`, the statement text with the signature beside it. The statement text is:
 
 ```json
 {
@@ -137,15 +137,18 @@ answers with a `Review`, the statement text with the signature beside it. The st
 }
 ```
 
-The `Review` message:
+The `Reviewed` message, carrying the Review:
 
 ```json
 {
-  "__typename": "Review",
-  "statement": "{\"contentHash\":\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\",\"reviewer\":\"Z-J70-000-005\",\"decision\":\"ACCEPT\"}",
-  "signature": {
-    "key": "Z-J70-000-00D",
-    "value": "Tq8wNc2vHd…"
+  "__typename": "Reviewed",
+  "contentHash": "510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD",
+  "review": {
+    "statement": "{\"contentHash\":\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\",\"reviewer\":\"Z-J70-000-005\",\"decision\":\"ACCEPT\"}",
+    "signature": {
+      "key": "Z-J70-000-00D",
+      "value": "Tq8wNc2vHd…"
+    }
   }
 }
 ```
@@ -172,8 +175,8 @@ phone with a `Rejected` naming the same Content Hash, and written nothing:
 
 ## 4. The Trusted Node admits and answers
 
-The Node allocates an Absolute ID, a Type 1 ID whose Base ID is the Node's own, `Z-J70-000-002`, and whose Suffix is the
-next the Node has not used, and makes it the Object ID too, since this is a made Object's first Version. It then
+The Node allocates a Version ID, a Type 1 ID whose Base ID is the Node's own, `Z-J70-000-002`, and whose Index is the
+next the Node has not used, and makes it the Object ID too, since this is an Object's first Version. It then
 composes its `NotaryStatement`: the identifiers it assigned, the submission's Content Hash, which binds the statement to
 the submission's bytes, and what it admitted, a write by Alice carrying the reviewer's `Review` exactly as the reviewer
 signed it, text and signature. This is the third signature envelope, and it contains the second: the Review's statement
@@ -364,7 +367,6 @@ it:
 
 ```json
 {
-  "__typename": "Shard",
   "shard": "{\"peering\":\"80000000000000000ZJ70000000ZMXZ23N2C00000000000000001\",\"sequence\":1042,\"absoluteId\":\"10000000000000000ZJ7000000200000000000000000000000CR7\",\"index\":1,\"n\":2,\"k\":2,\"t\":1,\"length\":1701,\"randomness\":\"INFORMATION_THEORETIC\",\"data\":\"Xc81Rm3kPq…\"}",
   "signature": {
     "key": "Z-J70-000-00F",
@@ -388,7 +390,6 @@ BB's Trusted Node pulls each relay from its Cursor for the Peering's Lane with a
 
 ```json
 {
-  "__typename": "Changes",
   "peering": "8ZMXZ23N2C000000000000000010000000000000000ZJ70000000",
   "after": 1041,
   "limit": 100
@@ -399,7 +400,7 @@ Each relay answers with the Shards after that sequence number. Once BB's Node ho
 Shard's signature against AA's Node's Key and each tag against the pool, reconstructs the record, and checks
 (perimeters.md Section 4.2): that the Peering covers the record's Security Context; that BB's oversight Security Context
 holds Read there; that AA's Notarisation verifies against AA's Node's Key, as the Dossier BB follows gives it; that the
-record's texts parse and hold no line break; that the Base ID of the Absolute ID lies in a Block held by the Node which
+record's texts parse and hold no line break; that the Base ID of the Version ID lies in a Block held by the Node which
 AA's Notarisation says issued it, AA's Block; and that the Author is a member of the Security Context with Write, as the
 copy of the Security Context's Memberships BB has received under the same Peering says. It then composes its own
 `NotaryStatement`, confirming the identifiers AA assigned and carrying AA's Notary's signature as its `previous`, so
@@ -469,7 +470,7 @@ metadata is BB's own, with both Notarisations.
 
 Bob's application, a Client of BB's Trusted Node, is served the record as a Read member of the Security Context, parses
 the submission text for its payload, and shows "Hi Bob, are you free at 3?". Bob's reply is the same story with the
-Domains exchanged: his Client submits to BB's Trusted Node, which allocates an Absolute ID under its own private Base
+Domains exchanged: his Client submits to BB's Trusted Node, which allocates a Version ID under its own private Base
 ID, notarises, and writes Shards to the relays; AA's Node pulls, checks and notarises again, and Alice's phone is served
 the reply.
 

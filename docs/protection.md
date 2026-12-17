@@ -7,11 +7,11 @@
 This document specifies how records are protected: the CipherSuite, which names every algorithm a Security Context's
 protection depends on; the Keys of a Principal, for signing and for receiving keys, one set on each of its Devices, the
 Key Store which holds their private halves, and the Recovery Key which survives their loss; what is signed and by whom;
-how an encrypted Security Context's payloads are encrypted, under keys for periods which form Chains, how those keys
-reach members through SecurityContextMemberKeys, and how they are rotated, withdrawn on a removal and destroyed under a
-Retention Policy; the Shared Secret layer a Peering may add on its hops, a pool of pre-shared key material and the
-Wegman-Carter tags made from it; and Sharding, by which a record is split among holders none of whom is trusted with
-it. It ends with what a device pays for all of this.
+how an encrypted Security Context's payloads are encrypted, under numbered SC Keys, how those keys reach members through
+SecurityContextMemberKeys, and how they are rotated and withdrawn on a removal; how records expire and an SC is deleted,
+its keys with it; the Shared Secret layer a Peering may add on its hops, a pool of pre-shared key material and the
+Wegman-Carter tags made from it; and Sharding, by which a record is split among holders none of whom is trusted with it.
+It ends with what a device pays for all of this.
 
 It does not specify the records' shapes, which are [records.md](records.md) and [record-types.md](record-types.md); who
 may read or write a Security Context, which is [domains.md](domains.md); the checks a Trusted Node makes, which are
@@ -47,14 +47,10 @@ but the Node's: flash encryption on a device, FileVault on a Mac. Section 11 rec
 Every algorithm and parameter an SC's protection depends on is named in one place, its CipherSuite, so that how a record
 is protected can be answered from its SC's record alone and no record names an algorithm of its own. A suite names:
 
-- the **hash** whose digests are Content Hashes (records.md Section 2.5), by its Bruce ID Type (bruce-id.md Section
-  4.2), which MUST NOT be weaker than any hash the signature scheme uses internally, so that no statement which names
-  content by hash rests on a weaker assumption than the signature over it;
 - the **signature scheme** every Key of a Principal in the SC uses, and the size of its signatures;
-- the **key agreement and wrapping**, by which a period's key is wrapped for a member under the member's wrapping Key;
+- the **key agreement and wrapping**, by which an SC Key is wrapped for a member under the member's wrapping Key;
 - the **record cipher**, an authenticated cipher with associated data, under which an encrypted SC's payloads are
   encrypted, with its nonce size;
-- the **derivation function** by which the key of one period gives the key of the next within a Chain (Section 6.2);
 - the **Wegman-Carter family** and tag size used for the tags a pool yields, and how many bytes of pool a tag consumes
   (Section 7.2);
 - the **Sharding field** and its evaluation points (Section 8.1).
@@ -75,22 +71,14 @@ Suite 1, `1-000-002-001`, is what is specified today:
 | Role | Suite 1 | Consequence |
 | --- | --- | --- |
 | Signature scheme | Ed25519 (RFC 8032), 64-byte signatures | Keys are 32-byte public keys |
-| Content Hash | SHA-512, Type 5, since Ed25519 hashes with SHA-512 | a Content Hash is 104 Canonical characters |
 | Key agreement and wrapping | X25519 with HPKE (RFC 9180), base mode, HKDF-SHA-512, ChaCha20-Poly1305 | a wrapped key is 32 bytes of ciphertext, 16 of tag and a 32-byte encapsulated key |
 | Record cipher | XChaCha20-Poly1305, 192-bit nonce | a nonce is random, with no counter to keep across writers |
-| Chain derivation | HKDF-SHA-512 | one period's key gives the next |
 | Wegman-Carter family | Poly1305 as a one-time authenticator, 16-byte tags | 32 bytes of pool a tag |
 | Sharding field | GF(2^8), evaluation points 1 to 255; GF(2^16) where n + k exceeds 250 | byte-wise arithmetic |
 
 The record cipher is XChaCha20-Poly1305 rather than ChaCha20-Poly1305 because its nonce is long enough to be drawn at
 random for every record: an SC has many writers, devices among them, and no counter can be kept across them, while a
-96-bit random nonce collides too soon at a device's rates. The Content Hash is SHA-512 because Ed25519 hashes with
-SHA-512 and Section 3.1 allows nothing weaker, and it is a cost: 104 characters where SHA-256 would be 53, about 51
-bytes in each record and in each statement which names it, 2.5 per cent of a capture device's storage
-(example-smart-home.md Section 4). It buys a suite with one hash function: Ed25519 already runs SHA-512 over the whole
-message inside every signature, so the Content Hash is a third pass of a primitive the signer computes anyway, and a
-device's hash peripheral does it in hardware. The examples in record-types.md, example-chat.md and
-example-smart-home.md carry Type 5 hashes.
+96-bit random nonce collides too soon at a device's rates.
 
 Suite 1 is for clear SCs and for every device which signs at volume. Its signatures and wraps rest on the elliptic
 curve discrete logarithm problem, which a quantum computer would break and which public reports in 2026 suggest may be
@@ -107,10 +95,8 @@ only if an encrypted SC with a device's write rate needs one.
 | Role | Suite 3 | Consequence |
 | --- | --- | --- |
 | Signature scheme | Ed25519 (RFC 8032) and ML-DSA-65 (FIPS 204), both over the same message, both MUST verify | a signature is 3,373 bytes, 64 then 3,309 |
-| Content Hash | SHA-512, Type 5, as in Suite 1 | no stronger hash is used inside either scheme |
 | Key agreement and wrapping | X-Wing: X25519 and ML-KEM-768 (FIPS 203), with HPKE as in Suite 1 | an encapsulated key is 1,120 bytes |
 | Record cipher | XChaCha20-Poly1305, 192-bit nonce | as Suite 1 |
-| Chain derivation | HKDF-SHA-512 | as Suite 1 |
 | Wegman-Carter family | Poly1305 as a one-time authenticator, 16-byte tags | as Suite 1 |
 | Sharding field | GF(2^8), evaluation points 1 to 255; GF(2^16) where n + k exceeds 250 | as Suite 1 |
 
@@ -131,11 +117,11 @@ draft's, so that no change to a draft changes a Key or a signature:
 
 ### 4.1. Signing Keys
 
-A user Principal acts from its **Devices**, the computers and phones of the person it is: each Device holds a set of
-the Principal's Keys of its own, and is recorded in the Principal's SC by a Device record (Section 4.5). A system
-Principal, a Node or a device such as a capture device, runs on one machine and holds one set, with no Device record.
-A Principal therefore has signing Keys: for each CipherSuite it acts under, a current one on each of its Devices, or
-its one current one for a system Principal, and retired and revoked ones. A Key is a record in the Principal's SC, with
+A user Principal acts from its **Devices**, the computers and phones of the person it is: each Device holds a set of the
+Principal's Keys of its own, and is recorded in the Domain's Public SC by a Device record (Section 4.5). A system
+Principal, a Node or a device such as a capture device, runs on one machine and holds one set, with no Device record. A
+Principal therefore has signing Keys: for each CipherSuite it acts under, a current one on each of its Devices, or its
+one current one for a system Principal, and retired and revoked ones. A Key is a record in the Domain's Public SC, with
 its own ID, naming its suite and its Device where it has one, and holding the public key, its status and the Key it
 replaced; a roll is signed by the Key replaced, so that a chain of Keys leads from a Device's first Key for that suite
 and use to its current one, and a verifier which holds the first can check every later one. A record in an SC MUST be
@@ -143,16 +129,16 @@ signed by a Key of that SC's suite, and a signature names its Key by ID; a Key c
 names does (Section 4.3).
 
 A signature is verified against the Key named, which MUST have been current at the time the signature was made: the
-Notary's time for a record admitted by a Node other than its Author, the Version Time for one a Trusted Node wrote as
-its own Author (records.md Section 4.2). A Key is current from the time its record was written, or, for a Key written in
-a Founding which names a start date, from that date (domains.md Section 2.4), which is the only way a Key is ever
-current before it was made. A retired or revoked Key verifies what it signed while current and nothing
-after, so a Key which is rolled or revoked because it may have leaked limits the leak to the records already signed,
-which the Domain can list. A lost Device is revoked (Section 4.5), which revokes its Keys and leaves the Principal's
-other Devices acting. A user Principal which has lost every Device enrols a new one with its Recovery Key (Section
-4.4). A Principal without a Recovery Key, a system Principal among them, whose current Key is lost, cannot roll it,
-since the roll is signed by the old Key; its Admins make it a new first Key by a new Version of its record, and its
-chain starts again.
+Notary's time for a record admitted by a Node other than its Author, the signing time for one a Trusted Node wrote as
+its own Author (records.md Section 4.2). A Key is current from its own Notary's time, the time it was admitted, however
+long before that it was written, and never earlier, a Founding's Keys included (domains.md Section 2.4). Deciding
+whether a Key or an authority was in force is what bruce-db compares clocks for; it orders no Versions by them
+(records.md Section 3.2). A retired or revoked Key verifies what it signed while current and nothing after, so a Key
+which is rolled or revoked because it may have leaked limits the leak to the records already signed, which the Domain
+can list. A lost Device is revoked (Section 4.5), which revokes its Keys and leaves the Principal's other Devices
+acting. A user Principal which has lost every Device enrols a new one with its Recovery Key (Section 4.4). A Principal
+without a Recovery Key, a system Principal among them, whose current Key is lost, cannot roll it, since the roll is
+signed by the old Key; its Admins make it a new first Key by a new Version of its record, and its chain starts again.
 
 The private half of a Key is made on its machine and never leaves it: a new Device generates its own Keys, and no Key
 is copied to another machine, so that moving to a new phone is enrolling it and revoking the old one. It is kept in the
@@ -172,12 +158,12 @@ Principal reads with.
 An SC's key is wrapped for each of a member's current wrapping Keys, one wrap for each Device, and for the member's
 Recovery Key (Section 4.4). Revoking a Device is then one record: no key is wrapped for it again, and nothing already
 wrapped for the others is touched. What the Device held before it was lost was exposed whatever is done, and an Admin
-MAY start a new Chain in the SCs it could read (Section 6.4). The cost is a wrap for each Device, about 1,170 bytes in
-Suite 3, for each Chain of each encrypted SC the Principal reads, which is paid at enrolment and at rotations and is
+MAY start a new SC Key in the SCs it could read (Section 6.4). The cost is a wrap for each Device, about 1,170 bytes in
+Suite 3, for each SC Key of each encrypted SC the Principal reads, which is paid at enrolment and at rotations and is
 small beside the SC's records.
 
 An SC which is a member of another SC (domains.md Section 4.4) holds a wrapping Key of its own, recorded in the member
-SC with the SC as its holder, whose private half reaches the member SC's members wrapped like any period key, through
+SC with the SC as its holder, whose private half reaches the member SC's members wrapped like any SC Key, through
 SecurityContextMemberKeys in the member SC. One wrap of the parent's key for the member SC then serves every member of
 the member SC, and a member leaving the member SC is cut off from the parent by the member SC's own rotation.
 
@@ -212,11 +198,11 @@ recovery seed by HKDF-SHA-512 with an info string naming the suite, the use and 
 `bruce-db/recovery/<suite>/<use>/<epoch>`; the exact labels are fixed when it is built (Section 11). Only the recovery
 seed is printed, and the key pairs, the post-quantum ones among them, are derived from it again whenever needed.
 
-The Recovery Key's public halves are Key records in the Principal's SC, marked `recovery` and naming no Device. Every
-SC key wrapped for the Principal is wrapped for its Recovery wrapping Key too (Section 6.3), so that its data survives
-the loss of every Device, and the Recovery signing Key MAY enrol and revoke Devices (Section 4.5), so that the Principal
-does. The Recovery Key's **fingerprint**, the Content Hash of its public keys, is printed on every share, so that the
-person restoring it, and every Device, can check that the Recovery Key in the store is the one on paper.
+The Recovery Key's public halves are Key records in the Domain's Public SC, marked `recovery` and naming no Device.
+Every SC key wrapped for the Principal is wrapped for its Recovery wrapping Key too (Section 6.3), so that its data
+survives the loss of every Device, and the Recovery signing Key MAY enrol and revoke Devices (Section 4.5), so that the
+Principal does. The Recovery Key's **fingerprint**, the SHA-512 hash of its public keys, is printed on every share, so
+that the person restoring it, and every Device, can check that the Recovery Key in the store is the one on paper.
 
 A Recovery Key which is replaced, because too many shares were lost or a holder can no longer be trusted, is the attack
 to guard against: a substituted Recovery Key silently receives every wrap written after it. A new Recovery Key record
@@ -228,10 +214,10 @@ its Principals' Recovery Keys in its own key manager rather than on paper.
 
 ### 4.5. Devices and enrolment
 
-A **Device** record, in the Principal's SC, has its own ID, the Device's name, "Bruce's iPhone" say, so that its owner
-can pick it from a list to report it lost, whether it is **enrolling**, and the system Principal of the Node on it, if
-the machine keeps a store (domains.md Section 3.1). A phone which only acts for its user has no Node and names none.
-The Device's Keys name it. The first Device is the one on which the Principal is made, and it is enrolling.
+A **Device** record, in the Domain's Public SC, has its own ID, the Device's name, "Bruce's iPhone" say, so that its
+owner can pick it from a list to report it lost, whether it is **enrolling**, and the system Principal of the Node on
+it, if the machine keeps a store (domains.md Section 3.1). A phone which only acts for its user has no Node and names
+none. The Device's Keys name it. The first Device is the one on which the Principal is made, and it is enrolling.
 
 A new Device is enrolled from an enrolling Device, the user's phone in the usual case. The new Device generates its
 Keys in its own Key Store and shows a QR code holding a hash of its public keys and a fresh nonce; the public keys
@@ -255,16 +241,13 @@ Each machine keeps its private keys, its Device's and its Node's, in a **Key Sto
 interface and backends behind it, so that an application never handles a signing key and keys can move into hardware
 later without a change to the application:
 
-| Operation | What it does |
-| --- | --- |
-| create | generates a Device's or a Node's key pairs and makes the store |
-| unlock, lock | obtains the file key from the platform and decrypts the store; removes and zeroises what was decrypted |
-| sign | signs with a Key named by its ID; a signing key never leaves the store |
-| unwrap | recovers an SC's period key from a SecurityContextMemberKey; an HSM backend does it inside the HSM |
-| private wrapping key | optional, the local backend only: lets the application unwrap in its own code |
-| public keys | the public keys and the Device's ID, for enrolment |
-| trust anchor | a slot, empty in the first version, for the Key a Device trusts first (Section 11) |
-| destroy | deletes the store, on revocation, on wiping the Device or before travelling |
+| Operation | What it does | | --- | --- | | create | generates a Device's or a Node's key pairs and makes the store | |
+unlock, lock | obtains the file key from the platform and decrypts the store; removes and zeroises what was decrypted |
+| sign | signs with a Key named by its ID; a signing key never leaves the store | | unwrap | recovers an SC Key from a
+SecurityContextMemberKey; an HSM backend does it inside the HSM | | private wrapping key | optional, the local backend
+only: lets the application unwrap in its own code | | public keys | the public keys and the Device's ID, for enrolment |
+| trust anchor | a slot, empty in the first version, for the Key a Device trusts first (Section 11) | | destroy |
+deletes the store, on revocation, on wiping the Device or before travelling |
 
 Wrapping needs only public keys, so it is done outside the store. The store is no boundary against an attacker who runs
 code in the application's process, who can read what the application decrypts; it keeps keys out of logs, crash dumps,
@@ -273,10 +256,10 @@ biometric or passcode, is enforced (Section 11).
 
 The local backend, the first version's, is one file: a plain header, with a magic value, the format's version, and a
 descriptor of how the file key is obtained; then a COSE_Encrypt0 (RFC 9052) under AES-256-GCM with the header as its
-associated data, so that the header cannot be altered; and inside it a CBOR map holding, for each private key, its
-Key's ID, Principal, Device, suite, use and seed, the trust anchor slot, and room for cached period keys. The file is
-written whole and atomically, a new file flushed and renamed over the old. Neither PKCS#12 nor PEM is used: nothing
-else needs to read the file, and neither does Argon2id or post-quantum keys well.
+associated data, so that the header cannot be altered; and inside it a CBOR map holding, for each private key, its Key's
+ID, Principal, Device, suite, use and seed, the trust anchor slot, and room for cached SC Keys. The file is written
+whole and atomically, a new file flushed and renamed over the old. Neither PKCS#12 nor PEM is used: nothing else needs
+to read the file, and neither does Argon2id or post-quantum keys well.
 
 The file key, and only the file key, is protected by the platform, so that the platforms' lack of Ed25519 and of
 post-quantum algorithms in hardware does not matter; these are recommendations, to be validated as each platform is
@@ -327,75 +310,79 @@ deferred (Section 11).
 Whether an SC's payloads are encrypted is chosen when the SC is made, recorded as `encrypted` in its record and never
 changed (domains.md Section 4.1). Bruce's Smart Home keeps its readings in the clear; a family tree would encrypt. Where
 an SC is encrypted the encryption is end to end: the Author's Client encrypts the payload before it composes the
-submission, every Node holds and copies the bytes as written, and a reader decrypts with the SC's key for the record's
-period, recovered from its own SecurityContextMemberKey with the private wrapping Key it alone holds. No Node holds an
-SC's keys. A device which must read an encrypted SC is a member with a wrapping Key of its own and pays the cost of
+submission, every Node holds and copies the bytes as written, and a reader decrypts with the SC Key the record names,
+recovered from its own SecurityContextMemberKey with the private wrapping Key it alone holds. No Node holds an SC's
+keys. A device which must read an encrypted SC is a member with a wrapping Key of its own and pays the cost of
 decrypting what it reads, which is one reason Smart Home does not encrypt.
 
 Everything the store acts on is in the clear beside the payload: the keys, the Version's identifiers, the Author, the
-Version Time and the key period. The Perimeter checks signatures and Permissions on those, and an encrypted SC is
-enforced exactly as a clear one is; the one check a Trusted Node cannot make, that the payload decrypts under the key
-its period names, is Review's where the Domain wants it (perimeters.md Section 5). Plaintext exists in Clients, and in
-clear SCs on every Node which holds them, and nowhere else.
+sort key, the signing time, the expiry and the SC Key's number. The Perimeter checks signatures and Permissions on
+those, and an encrypted SC is enforced exactly as a clear one is; the one check a Trusted Node cannot make, that the
+payload decrypts under the SC Key it names, is Review's where the Domain wants it (perimeters.md Section 5). Plaintext
+exists in Clients, and in clear SCs on every Node which holds them, and nowhere else.
 
-### 6.2. Periods and Chains
+### 6.2. SC Keys
 
-An encrypted SC's payloads are encrypted under a key for a **period**. Periods are numbered within the SC from 1, never
-reused, each covering a span of Version Time, and the submission names its period in the clear, as `keyPeriod`, so that
-a reader knows which key to derive and the Perimeter can check it. The SC's record says how long a period is, a month
-say, and the start of each is a record in the SC, a `KeyPeriod` (record-types.md Section 4.4), written by the Admin's
-Client which started it, so that every member and every Node agrees on which period a Version Time falls in. A period
-begins when its record says and ends when the next begins; a new period MAY be started before the span is up, which a
-removal requires (Section 6.5).
+An encrypted SC's payloads are encrypted under its **SC Key**: a random key, made by an Admin's Client and wrapped for
+every member (Section 6.3), under which everything written in the SC is encrypted until a newer one replaces it (Section
+6.4). An SC's Keys are numbered from 1, never reused, and each is started by a record in the SC, an `SCKey`
+(record-types.md Section 4.4), written by the Admin's Client which made it and naming its number. The submission names
+the number of the SC Key which encrypted it, in the clear, as `scKey`, so that a reader knows which key to use and the
+Perimeter can check it. Nothing is derived from an SC Key: each is a key of its own, and a member holds each one it may
+read.
 
-Keys come in **Chains**. A Chain begins with a fresh random key for one period, and the key of each later period in the
-Chain is derived from the key of the period before by the suite's derivation function, HKDF in Suite 1, with the SC's
-ID and the period's number as its context. Derivation is forward only: a key for March gives April and never February.
-Derivation is done by Clients, never by a Node: a writer derives forward from the newest key it holds to the period it
-writes in, a reader to the period of the record it reads, and every member derives the same key for the same period
-with no coordination. A `KeyPeriod` record names its Chain by number, so a reader knows that a key it holds for an
-earlier period of the same Chain derives this one, and that a period of a later Chain needs a key of its own.
+The payload is encrypted with the suite's record cipher under the SC Key, a nonce drawn at random for every record and
+carried as `nonce`, and the SC's ID and the SC Key's number as associated data, so that a ciphertext cannot be mistaken
+for one of another SC or SC Key even before its signature is checked. The ciphertext is what the submission carries as
+its payload, Base64 in the text, and the Author's signature is over the submission text as for any record: a reader
+checks integrity when it decrypts, by the cipher's tag, and authenticity by the signature, as it would in the clear.
+With random 192-bit nonces one key serves far more records than any SC will hold, so no SC Key needs replacing for the
+number of records under it.
 
-The payload is encrypted with the suite's record cipher under the period's key, a nonce drawn at random for every
-record and carried as `nonce`, and the SC's ID and the period's number as associated data, so that a ciphertext cannot
-be mistaken for one of another SC or period even before its signature is checked. The ciphertext is what the submission
-carries as its payload, Base64 in the text, and the Content Hash and the Author's signature are over the submission
-text as for any record: a reader checks integrity when it decrypts, by the cipher's tag, and authenticity by the
-signature, as it would in the clear.
+An SC once had periods within each key, each period's key derived from the one before, so that old periods could be
+destroyed oldest first. With records deleted by their expiry and keys destroyed only with their SC (Section 6.6) they
+would buy nothing: a key is in practice taken from a member's Device, which holds the oldest key it reads, and that
+exposes every later period anyway.
 
 ### 6.3. SecurityContextMemberKeys
 
-A member receives a Chain through **SecurityContextMemberKeys**: records in the SC which wrap for that member, under
-each of its wrapping Keys, one for each of its Devices and one for its Recovery Key (Section 4.2), the key of the oldest
-period of the Chain it may read (record-types.md Section 4.4). Its Object ID is the Compound ID of the SC and the
-wrapping Key, so there is one such Object for each of the member's wrapping Keys and each wrap under it is a new
-Version, naming the period. A member which joins today receives the current period's key and so reads nothing earlier;
-one whose wrapping Key rolls receives the newest key it holds again under the new one, as a new Object; one whose Device
-is revoked receives nothing more under that Device's Key.
+A member receives an SC's Keys through **SecurityContextMemberKeys**: records in the SC which wrap for that member,
+under each of its wrapping Keys, one for each of its Devices and one for its Recovery Key (Section 4.2), each SC Key it
+may read (record-types.md Section 4.4). Its Object ID is the Compound ID of the SC and the wrapping Key, so there is one
+such Object for each of the member's wrapping Keys and each wrap under it is a new Version, naming the SC Key's number.
+A member which joins receives every SC Key the SC has, and so reads the whole SC, as a member reads what is shared with
+it (peering.md Section 8.3); one whose wrapping Key rolls receives the keys it holds again under the new one, as a new
+Object; one whose Device is revoked receives nothing more under that Device's Key.
 
-The wraps are written by Admins' Clients, since only a member holding the Chain can wrap it, and by a member's own
-enrolling Device for that member's new Device (Section 4.5), and never by a Node. They
-are records of their own rather than fields of the Membership so that they can be written a few at a time, by any
-Admin's Client which holds the Chain, and completed later if the Client which began them fails: a Client which starts a
-Chain writes its own wrap first, then the others, and any Admin's Client, on its ordinary pull, compares the SC's
-Memberships with the current Chain's wraps and writes those missing. A member without a wrap for a Chain it should read
-waits, and its application shows the key as not yet available rather than the record as missing. A member which is an
-SC takes one wrap for all its members (Section 4.2). A Foreign Member's wrap is under the wrapping Key its Dossier
-gives, and reaches it as the SC's other security records do under the Peering (peering.md Section 7).
+The wraps are written by Admins' Clients, since only a member holding an SC Key can wrap it, and by a member's own
+enrolling Device for that member's new Device (Section 4.5), and never by a Node. They are records of their own rather
+than fields of the Membership so that they can be written a few at a time, by any Admin's Client which holds the SC Key,
+and completed later if the Client which began them fails: a Client which makes an SC Key writes its own wrap first, then
+the others, and any Admin's Client, on its ordinary pull, compares the SC's Memberships with the newest SC Key's wraps
+and writes those missing. A member without a wrap for an SC Key it should read waits, and its application shows the key
+as not yet available rather than the record as missing. A member which is an SC takes one wrap for all its members
+(Section 4.2). A Foreign Member's wrap is under the wrapping Key its public records give (peering.md Section 4.1), and
+reaches it as the SC's other security records do under the Peering (peering.md Section 7).
 
 ### 6.4. Rotation
 
-Any Admin's Client MAY start a new Chain at any time: a fresh random key for a new period, wrapped for every current
-member. The SC's record names a **rotation interval**, a year say, after which the first Admin's Client online starts
-one. A writer MUST encrypt under the newest period it holds a key for, so that a leaked period key, which derives every
-later key in its Chain, is useful only until the next rotation; a writer which has not yet received the new Chain's
-wrap writes under the period it has, and the Perimeter admits a submission whose period is the current one or ended
-within a margin, _recommended_ fifteen minutes, so that a record encrypted just before a rotation is not refused as
-one nobody can read (perimeters.md Section 4.1). A submission under an older period than that is refused.
+Any Admin's Client MAY make a new SC Key at any time, wrapped for every current member. The SC's record names a
+**rotation interval**, a year say, after which the first Admin's Client online makes one; a removal (Section 6.5) and a
+key suspected to be leaked make one at once. A writer MUST encrypt under the newest SC Key it holds, so that a leaked
+key is useful only until the next rotation.
 
-Rotation answers a leaked period key. It does not answer a leaked wrapping Key, since every new Chain is wrapped for
-that member too; the answer to that is a roll of the wrapping Key, after which the member is wrapped the newest key
-again under the new one, or removal.
+A new SC Key replaces the old at once, with no grace period: a Trusted Node which holds its record refuses a submission
+under any earlier SC Key (perimeters.md Section 4.1, check 7). Which SC Key is current is decided by which records a
+Node holds, not by comparing clocks, and a compromise needs no setting, since there is no grace to withdraw. A writer
+which encrypted under the old SC Key, offline or before its wrap for the new one was written, is refused; its Client
+holds the old key, decrypts the payload, encrypts it again under the new SC Key once its wrap reaches it by Replication,
+and submits it again with the same IDs ([exceptions.md](exceptions.md) Section 2.3). Nothing written is lost, and
+nothing is admitted under a key which a removed member, or whoever took a leaked key, still holds. The older SC Keys are
+kept, for reading what was written under them.
+
+Rotation answers a leaked SC Key. It does not answer a leaked wrapping Key, since every new SC Key is wrapped for that
+member too; the answer to that is a roll of the wrapping Key, after which the member is wrapped the SC Keys again under
+the new one, or removal.
 
 ### 6.5. Removing a member
 
@@ -403,27 +390,54 @@ Removing a member takes three protections, in this order (domains.md Section 4.7
 
 1. the access control list, which every Trusted Node enforces as soon as the Membership's removal reaches it;
 2. no further SecurityContextMemberKey Version for the member, so that no later key is ever wrapped for it;
-3. for an encrypted SC, a new period in a new Chain started at once, its key wrapped for every remaining member, so that
-   everything written after the removal is under a key the removed member never had. A writer MUST NOT write under a
-   period of the old Chain once the new period's record has reached it, and one which lacks its wrap for the new Chain
-   waits for it.
+3. for an encrypted SC, a new SC Key made at once, wrapped for every remaining member, so that everything written after
+   the removal is under a key the removed member never had. A writer MUST NOT write under an older SC Key once the new
+   one's record has reached it, and one which lacks its wrap for the new SC Key waits for it.
 
 What remains exposed is what the member fetched before. A compromise of a member's wrapping Key is answered the same
 way, since a member who can read can leak: as in every scheme, removal is the only remedy for a reader who cannot be
 trusted.
 
-### 6.6. Destruction
+### 6.6. Expiry and deleting an SC
 
-Destroying a key is deleting the data it protects, which organisations accept as deletion and which reaches the copies a
-Domain cannot: backups, Replicas, and other Domains' copies. A Binding of the Retention Policy (domains.md Section 5)
-names an SC and a retention period. When a period's Volume (records.md Section 5.3) falls due, every Node deletes it,
-and the Admin's Client moves each member's Chain forward: it derives the key of the first period kept, writes it to
-every member as a new SecurityContextMemberKey Version, and the Versions which wrapped the destroyed periods' keys are
-destroyed with the Volume. Chains run forward for exactly this reason: the oldest key can be destroyed without touching
-the newer, and retention deletes oldest first. Each Trusted Node signs a destruction event into the SC's destruction Log
-(domains.md Section 6), an audit trail and not a proof, since nobody can prove a copy was not kept. A read into a
-destroyed period MUST answer "destroyed", from the Log, and never "missing", and a late submission for a destroyed
-period has no key to live under and is refused at the Perimeter.
+Records are deleted in two ways, and neither crosses a Domain's boundary (peering.md Section 8.5).
+
+**Expiry.** A record MAY carry a time to live, its **expiry**, `expires`, in the clear, chosen by its writer (records.md
+Section 3.2). The current Version's expiry is its Object's: once it has passed, every Node deletes the Object's
+Versions, so that its history goes with it, and a new Version with another expiry, or none, changes it. A Node deletes
+what has expired as it comes across it, by a slow scan of its store at little cost, and on DynamoDB by the TTL attribute
+(backends.md Section 4.4); a read of an expired record answers that it has expired, whether or not it is yet deleted.
+Expiry is the Domain's own Nodes deleting records. It destroys no key and does not reach backups. A Domain's Retention
+Bindings MAY override it for its own copies (domains.md Section 5), and a Domain holding a copy of another's record
+honours its expiry by default (peering.md Section 8.5). Security records, Descriptors and the Walls' history carry no
+expiry.
+
+**Deleting an SC.** An SC, and everything in it, is deleted at once by a deletion record in the Domain's Root SC,
+outside the SC it deletes, which is kept for ever as the audit trail. It is an idempotent marker: every Node which holds
+it acts on it, and refuses or deletes any record of the SC which arrives later, so that a Node which was away acts on it
+when it returns. In an encrypted SC the keys go first: every Node deletes the SecurityContextMemberKeys, and every
+member's Client which receives the record destroys its copies of the SC Keys, before any of the SC's other records are
+deleted, so that what is not yet deleted can no longer be read. Each Trusted Node signs a destruction event into the
+destruction Log (domains.md Section 6), and a read into a deleted SC MUST answer "destroyed", never "missing".
+
+By default any Admin of the SC may delete it. Since a deletion cannot be undone, a Domain's Owners MAY constrain who
+may, by a Policy of the Domain, such as one requiring an Owner, or two Admins; the Perimeter refuses a deletion record
+which the Domain's Policies do not allow.
+
+**What destroying keys reaches.** Destroying a key is deleting the data it protects, which organisations accept as
+deletion, but in an end-to-end store only so far as nobody can still open a wrap of it. A backup of the SC's records
+which holds its SecurityContextMemberKeys holds the SC Keys wrapped for its members, under wrapping Keys which outlive
+the SC, since one wrapping Key serves every SC its holder reads; whoever later holds a member's private wrapping Key
+could read that backup. An outsider holding only the backup could never read it, deleted or not, so what deletion adds
+is protection against a later compromise of a member. A Domain which wants that has three means, each its own choice:
+
+- **backups without the keys:** a store keeps the SecurityContextMemberKeys apart from the rest, under their own Kind
+  (records.md Section 8), so that a backup of the data holds nothing a member's Key can open; the key records are backed
+  up apart and guarded more tightly, or not at all where the Domain can make its keys again from an HSM;
+- **rolling the wrapping Keys** of the SC's members after the deletion, their private halves destroyed (Section 4.2), so
+  that no wrap of the SC Keys can be opened again;
+- **SCs as the unit of shredding:** an application which needs records shredded on a schedule, in backups too, keeps
+  them in SCs it can delete whole, such as one for each year.
 
 ## 7. Shared Secret on the hops
 
@@ -494,7 +508,7 @@ household's records are well within and a cloud service's may not be.
 The record as stored, value and metadata together, ciphertext if its SC is encrypted and clear otherwise, is split into
 Shards by the Node sending it, with fresh randomness. Each Shard is a SignedText the sending Node composes, carrying in
 the clear what a holder needs to file and serve it, the Peering, the sequence number in the Peering's feed, the
-Version's Absolute ID, its index, n, k and t, the record's length and the randomness mark, and the Shard's data, with
+Version's Version ID, its index, n, k and t, the record's length and the randomness mark, and the Shard's data, with
 the Node's signature over the text beside it and its tag where the Peering names a pool (record-types.md Section 7;
 example-chat.md Section 6). A relay verifies the signature before it stores a Shard and refuses one which fails. The
 Author's signature and the Notarisations travel inside the record and are checked once it is reconstructed, by the
@@ -534,15 +548,15 @@ wrapping Key to keep, which is why a display-only device is given clear SCs to r
 For checking against the master, this document departs from foundations.md as follows:
 
 - Salting within an SC (foundations.md Section 3.6) is gone, with the reason for it: no identifier is a hash of content
-  any more (records.md Section 2.5), so a Content Hash of a low-entropy payload names nothing a reader can look up, and
-  the one hash left, the Content Hash, is of a submission text which carries IDs the attacker would have to know.
-- The signature is over the submission text, a SignedText, and never over the payload with its metadata assembled by
-  the verifier; the Content Hash is of that text (records.md Sections 2.5 and 3.1). A suite's Content Hash is no weaker
-  than any hash its signature scheme uses internally, which makes Suite 1's and Suite 3's Type 5.
+  any more (records.md Section 2.5), and no hash of content is kept at all (records.md Section 2.5), so nothing names a
+  low-entropy payload by which a reader could look it up.
+- The signature is over the submission text, a SignedText, and never over the payload with its metadata assembled by the
+  verifier; a Notary's or a reviewer's statement is countersigned with that text (records.md Sections 2.5 and 3.1). A
+  suite names no hash of its own for content.
 - The record cipher is XChaCha20-Poly1305 with a random nonce, in place of ChaCha20-Poly1305, so that no writer keeps a
-  counter; the associated data is the SC and the period, the rest being bound by the signature.
+  counter; the associated data is the SC and the SC Key's number, the rest being bound by the signature.
 - Key Grants are SecurityContextMemberKeys, one Object per SC and member with a Version per wrap (records.md Section
-  2.2); periods are numbered within the SC and start with a KeyPeriod record which names the Chain.
+  2.2); SC Keys are numbered within the SC and each starts with an SCKey record.
 - Wrapping Keys are Key records with a `use`, distinct from signing Keys; an SC which is a member holds one. A Key names
   its CipherSuite and its Device: a user Principal holds a signing and a wrapping Key for each suite on each Device,
   wraps are made for each Device, and private keys never leave the machine they were made on.
@@ -555,12 +569,19 @@ For checking against the master, this document departs from foundations.md as fo
 - A Shard is a SignedText signed by the Node which made it, with its tag beside it where there is a pool; the signature
   is over the text, not over a Content Hash of the Shard.
 - CipherSuites are records with IDs in `1-000-002-000` to `1-000-002-ZZZ`, as Policies are, named by ID from the SC.
+- A new SC Key replaces the old with no grace period; a submission under the old one is refused and re-encrypted by its
+  Client (Section 6.4). An earlier version of this document admitted it for fifteen minutes.
+- An SC's key is one SC Key until it is rotated, with no periods and nothing derived. Records are deleted by their
+  expiry, an Object's time to live, and keys destroyed only when their SC is deleted, by a record outside it; Volumes
+  are no longer what retention deletes. The SecurityContextMemberKeys are kept apart, so that backups can be made
+  without them.
+- An SC's keys are destroyed before its other records are deleted, and by default any Admin of the SC may delete it,
+  as the Domain's Policies allow.
 
 ## 11. Open decisions
 
-- [ ] **The margin after a rotation**: fifteen minutes is recommended; whether a Domain may set it by a Binding.
 - [ ] **A Policy for decryptability**, so that a Trusted Node can require, without a human reviewer, that a payload
-      decrypts under the key its period names (perimeters.md Section 5).
+      decrypts under the SC Key it names (perimeters.md Section 5).
 - [ ] **Independent review of the ramp scheme** and of the one-time Poly1305 construction before either is relied on.
 - [ ] **Protection of a clear SC's records at rest** on a Node's own disk: left to the Node, or a bruce-db setting.
 - [ ] **Measured costs on the ESP32-S3**: Ed25519 and SHA-512 per record, and the randomness source's rate.

@@ -1021,7 +1021,7 @@ fn aside(path: &Path) -> PathBuf {
 
 /// Puts back a file which a crash in replace left aside, if path is not there, saying whether it did, for each place a
 /// file which may have been replaced is read and found missing.
-fn restore(path: &Path) -> bool {
+pub(crate) fn restore(path: &Path) -> bool {
     let old = aside(path);
     if path.exists() || !old.exists() {
         return false;

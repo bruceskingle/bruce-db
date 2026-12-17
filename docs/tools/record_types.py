@@ -14,7 +14,19 @@ with tempfile.TemporaryDirectory() as tmp:
     C = json.loads(Path(f"{tmp}/chat.json").read_text(encoding="utf-8"))
 def P(text):
     return textwrap.fill(" ".join(text.split()), width=120, break_long_words=False, break_on_hyphens=False)
+# Each example, with the type it is, for tests/records.rs, which reads every one as that type: T names the type of the
+# example J writes next.
+EXAMPLES = []
+NEXT_TYPE = None
+def T(name):
+    global NEXT_TYPE
+    NEXT_TYPE = name
+    return ""
 def J(obj):
+    global NEXT_TYPE
+    text = obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False)
+    EXAMPLES.append({"type": NEXT_TYPE, "json": text})
+    NEXT_TYPE = None
     return "```json\n" + (obj if isinstance(obj, str) else json.dumps(obj, indent=2, ensure_ascii=False)) + "\n```"
 def G(text):
     return "```graphql\n" + text.strip("\n") + "\n```"
@@ -237,8 +249,6 @@ type Domain {
   blocks: [String!]!
   "The Root SC, an ordinary SecurityContext (Section 4.4) whose CipherSuite this record follows; the Block's third ID."
   rootSecurityContext: BruceId!
-  "The start date from which the Founding's records are in force, when earlier than the Founding (domains.md 2.4)."
-  since: Time
   endpoints: [Endpoint!]!
 }
 ''',
@@ -308,9 +318,9 @@ type Key {
 '''
 """
 A Subject's permission for an Actor to act in its name when the Subject is away, in the Subject's SC, signed by it
-(domains.md Section 3.4). A machine acting on its own account acts as its own Node and needs none.
+(domains.md Section 3.4). A machine acting on its own account acts as its own Node and needs none. Its Object ID is the
+Compound ID of (subject, actor).
 """
-"A Subject's permission to an Actor (domains.md Section 3.4). Its Object ID is the Compound ID of (subject, actor)."
 type Delegation {
   subject: BruceId!
   actor: BruceId!
@@ -485,8 +495,10 @@ type ReviewBinding implements Binding {
 }
 ''',
 '''
-"A Node of the Domain, in the Domain's Nodes index (domains.md Section 6)."
-"A Trusted Node's record (domains.md Section 2.1). Its Object ID is the Compound ID of (domain, principal)."
+"""
+A Trusted Node's record, in the Domain's Nodes index (domains.md Sections 2.1 and 6). Its Object ID is the Compound ID
+of (domain, principal).
+"""
 type Node {
   domain: BruceId!
   "The Principal whose Keys sign its records."
@@ -558,7 +570,7 @@ type Pool {
 }
 ''',
 '''
-enum SequenceType { VERSION APPLICATION }
+enum SequenceType { VERSION APPLICATION OBSERVATION }
 enum DataSetType { SINGLE_RECORD LIST ORDERED_LIST MONTHLY MONTHLY_FIXED_SLOT MULTI_QUERY }
 enum ObjectIdentification { MADE OBSERVED }
 enum ConflictResolutionPolicy { ORDERED KEEP_ALL }
@@ -649,15 +661,24 @@ type StatusChange {
 }
 ''',
 '''
+"""
+A message between a Client, a Trusted Node and a compliance function, about one submission, which its Content Hash
+names; each type is told apart by `__typename`. A relay's exchange, Changes and the Shards which answer it, is not one:
+its request and its answer are each of one type.
+"""
+interface Message {
+  contentHash: BruceId!
+}
+
 "A Client's submission (perimeters.md Section 4.1): the submission text and the Author's signature over its bytes."
-type Submit {
+type Submit implements Message {
   contentHash: BruceId!
   submission: SignedText!
   signature: Signature!
 }
 
 "The Trusted Node's answer on admission: the identifiers it assigned and its Notarisation."
-type Accepted {
+type Accepted implements Message {
   contentHash: BruceId!
   absoluteId: BruceId!
   objectId: BruceId!
@@ -665,18 +686,27 @@ type Accepted {
 }
 
 "The Trusted Node's answer on refusal: the check which failed, or what the reviewer said."
-type Rejected {
+type Rejected implements Message {
   contentHash: BruceId!
   reason: String!
 }
 
 "The Trusted Node's request to the compliance function (perimeters.md Section 5): the submission as submitted."
-type ReviewRequest {
+type ReviewRequest implements Message {
   contentHash: BruceId!
   domain: BruceId!
   securityContext: BruceId!
   submission: SignedText!
   signature: Signature!
+}
+
+"""
+The compliance function's answer (perimeters.md Section 5): its Review, as the Notary carries it in its statement, in
+an envelope of its own, so that the Review itself carries no `__typename`.
+"""
+type Reviewed implements Message {
+  contentHash: BruceId!
+  review: Review!
 }
 
 "A pull from a relay or a peer: everything in the Peering's feed after a sequence number."
@@ -722,8 +752,6 @@ type Shard {
   "Present where the Peering names a pool; over the same bytes as the signature."
   tag: Tag
 }
-
-union Message = Submit | Accepted | Rejected | ReviewRequest | Review | Changes | Shard
 '''
 ]
 
@@ -760,7 +788,7 @@ wire, held in one fixed-width form in a store (bruce-id.md Section 3.3); Type 0 
 form. Anything signed, a submission or a statement, is carried as one JSON text in a string field with its signature
 beside it, and a payload as a string of bytes (Section 3); the schema gives each text's shape as a type, and the
 examples show the text pretty-printed beside the envelope which carries it. A message on the wire carries `__typename`
-first, naming its type in Section 7, as bruce-graphql tells the types of an interface or union apart. The examples are
+first, naming its type in Section 7, as bruce-graphql tells the types of an interface apart. The examples are
 the objects of [example-chat.md](example-chat.md), whose Content Hashes are real. Terms in capitals are defined in the
 [glossary](glossary.md).''')}
 
@@ -768,9 +796,9 @@ the objects of [example-chat.md](example-chat.md), whose Content Hashes are real
 
 {G(BLOCKS[0])}
 
-{J({"key": "Z-J70-000-008", "value": "Lk3fWq9pZr…"})}
+{T("Signature")}{J({"key": "Z-J70-000-008", "value": "Lk3fWq9pZr…"})}
 
-{J({"url": "https://aa.example/bruce-db", "serves": ["PULL", "SUBMIT", "DOSSIER"]})}
+{T("Endpoint")}{J({"url": "https://aa.example/bruce-db", "serves": ["PULL", "SUBMIT", "DOSSIER"]})}
 
 ## 3. The record, from the inside out
 
@@ -796,7 +824,7 @@ never index a field inside a payload, is bruce-db's position anyway: Sequences a
 
 Alice's submission text, in a clear Security Context (example-chat.md Section 2):
 
-{J(C["submission"])}
+{T("Submission")}{J(C["submission"])}
 
 ### 3.2. The review
 
@@ -810,9 +838,9 @@ signature beside it (perimeters.md Section 5).''')}
 
 The compliance function's statement text, and the Review which carries it (example-chat.md Section 3):
 
-{J(json.loads(C["review_statement"]))}
+{T("ReviewStatement")}{J(json.loads(C["review_statement"]))}
 
-{J(C["review"])}
+{T("Review")}{J(C["review"])}
 
 ### 3.3. The Notarisation
 
@@ -827,9 +855,9 @@ signature, so that one Notarisation holds two envelopes, one inside the other.''
 
 AA's Node's statement text, the Review within it, and the Notarisation which carries it (example-chat.md Section 4):
 
-{J(json.loads(C["aa_statement"]))}
+{T("NotaryStatement")}{J(json.loads(C["aa_statement"]))}
 
-{J(C["aa_notarisation"])}
+{T("Notarisation")}{J(C["aa_notarisation"])}
 
 ### 3.4. The Version
 
@@ -838,7 +866,7 @@ the Trusted Node assigned. It is immutable and identical on every copy (records.
 
 {G(BLOCKS[4])}
 
-{J(C["value"])}
+{T("Version")}{J(C["value"])}
 
 ### 3.5. Metadata and the stored record
 
@@ -850,7 +878,7 @@ Node through which the record came, and the Notarisations, one per Perimeter cro
 
 Alice's message as stored in AA, every member shown (example-chat.md Section 4):
 
-{J(C["stored_aa"])}
+{T("StoredRecord")}{J(C["stored_aa"])}
 
 ### 3.6. Payloads within records
 
@@ -862,7 +890,7 @@ carries its own in.''')}
 
 {G(BLOCKS[6])}
 
-{J({"contentType": "application/json", "bytes": '{"about":"chat","schema":"Z-J70-000-00B"}'})}
+{T("Payload")}{J({"contentType": "application/json", "bytes": '{"about":"chat","schema":"Z-J70-000-00B"}'})}
 
 ## 4. System Entities
 
@@ -870,7 +898,7 @@ carries its own in.''')}
 
 {G(BLOCKS[7])}
 
-{J({"id": "Z-J70-000-000", "name": "Alice's household", "blocks": ["0000000000000000ZJ70000"],
+{T("Domain")}{J({"id": "Z-J70-000-000", "name": "Alice's household", "blocks": ["0000000000000000ZJ70000"],
     "rootSecurityContext": "Z-J70-000-003",
     "endpoints": [{"url": "https://aa.example/bruce-db", "serves": ["PULL", "SUBMIT", "DOSSIER"]}]})}
 
@@ -884,14 +912,14 @@ written first by necessity; Founding allocates both IDs before it writes either 
 Alice, her phone, one of her Devices, a Client with no store and so no system Principal, and the phone's current
 signing and wrapping Keys:
 
-{J({"id": "Z-J70-000-001", "domain": "Z-J70-000-000", "type": "USER", "name": "Alice"})}
+{T("Principal")}{J({"id": "Z-J70-000-001", "domain": "Z-J70-000-000", "type": "USER", "name": "Alice"})}
 
-{J({"id": "Z-J70-000-004", "principal": "Z-J70-000-001", "name": "Alice's phone", "enrolling": True, "status": "ACTIVE"})}
+{T("Device")}{J({"id": "Z-J70-000-004", "principal": "Z-J70-000-001", "name": "Alice's phone", "enrolling": True, "status": "ACTIVE"})}
 
-{J({"id": "Z-J70-000-008", "principal": "Z-J70-000-001", "cipherSuite": "1-000-002-001", "use": "SIGNING",
+{T("Key")}{J({"id": "Z-J70-000-008", "principal": "Z-J70-000-001", "cipherSuite": "1-000-002-001", "use": "SIGNING",
     "device": "Z-J70-000-004", "recovery": False, "publicKey": ["Z9x2c3Ld…"], "status": "CURRENT"})}
 
-{J({"id": "Z-J70-000-00Q", "principal": "Z-J70-000-001", "cipherSuite": "1-000-002-003", "use": "WRAPPING",
+{T("Key")}{J({"id": "Z-J70-000-00Q", "principal": "Z-J70-000-001", "cipherSuite": "1-000-002-003", "use": "WRAPPING",
     "device": "Z-J70-000-004", "recovery": False, "publicKey": ["q4Rt7mWa…", "Hc0aVb5K…"], "status": "CURRENT"})}
 
 ### 4.3. Delegation
@@ -900,7 +928,7 @@ signing and wrapping Keys:
 
 Alice's Delegation to AA's Trusted Node, used when it carries out a change she scheduled, while she is away:
 
-{J({"subject": "Z-J70-000-001", "actor": "Z-J70-000-002", "permissions": ["READ", "WRITE"], "securityContexts": []})}
+{T("Delegation")}{J({"subject": "Z-J70-000-001", "actor": "Z-J70-000-002", "permissions": ["READ", "WRITE"], "securityContexts": []})}
 
 ### 4.4. Security Context, Membership and Edge
 
@@ -909,29 +937,29 @@ Alice's Delegation to AA's Trusted Node, used when it carries out a change she s
 AA's Root SC, a clear one, whose CipherSuite the Domain's own records follow; the chat's Security Context, a clear one;
 and AA's oversight Security Context, an encrypted one:
 
-{J({"id": "Z-J70-000-003", "domain": "Z-J70-000-000", "name": "Root", "cipherSuite": "1-000-002-001", "encrypted": False})}
+{T("SecurityContext")}{J({"id": "Z-J70-000-003", "domain": "Z-J70-000-000", "name": "Root", "cipherSuite": "1-000-002-001", "encrypted": False})}
 
-{J({"id": "Z-J70-000-006", "domain": "Z-J70-000-000", "name": "Chat with Bob", "cipherSuite": "1-000-002-001", "encrypted": False})}
+{T("SecurityContext")}{J({"id": "Z-J70-000-006", "domain": "Z-J70-000-000", "name": "Chat with Bob", "cipherSuite": "1-000-002-001", "encrypted": False})}
 
-{J({"id": "Z-J70-000-00M", "domain": "Z-J70-000-000", "name": "Oversight", "cipherSuite": "1-000-002-003", "encrypted": True,
+{T("SecurityContext")}{J({"id": "Z-J70-000-00M", "domain": "Z-J70-000-000", "name": "Oversight", "cipherSuite": "1-000-002-003", "encrypted": True,
     "period": "P1M", "rotation": "P1Y"})}
 
 The oversight Security Context's first key period, the start of its first Chain:
 
-{J({"securityContext": "Z-J70-000-00M", "period": 1, "start": "2026-11-01T00:00:00Z", "chain": 1})}
+{T("KeyPeriod")}{J({"securityContext": "Z-J70-000-00M", "period": 1, "start": "2026-11-01T00:00:00Z", "chain": 1})}
 
 Bob's Membership in the chat, a Foreign Member, and the Edge by which AA's oversight Security Context reads it:
 
-{J({"securityContext": "Z-J70-000-006", "member": BOB, "memberKind": "PRINCIPAL", "memberDomain": BB,
+{T("Membership")}{J({"securityContext": "Z-J70-000-006", "member": BOB, "memberKind": "PRINCIPAL", "memberDomain": BB,
     "permissions": ["READ", "WRITE"], "status": "ACTIVE"})}
 
-{J({"securityContext": "Z-J70-000-006", "member": "Z-J70-000-00M", "memberKind": "SECURITY_CONTEXT",
+{T("Membership")}{J({"securityContext": "Z-J70-000-006", "member": "Z-J70-000-00M", "memberKind": "SECURITY_CONTEXT",
     "permissions": ["READ"], "status": "ACTIVE"})}
 
 Alice's SecurityContextMemberKey for the oversight Security Context under her phone's wrapping Key, under which she
 reads its first period onwards on the phone; her other Devices and her Recovery Key have one each:
 
-{J({"securityContext": "Z-J70-000-00M", "member": "Z-J70-000-001", "wrappingKey": "Z-J70-000-00Q",
+{T("SecurityContextMemberKey")}{J({"securityContext": "Z-J70-000-00M", "member": "Z-J70-000-001", "wrappingKey": "Z-J70-000-00Q",
     "period": 1, "wrapped": "Yk2pFh6tNb…"})}
 
 ### 4.5. Policy, Binding and CipherSuite
@@ -941,17 +969,17 @@ reads its first period onwards on the phone; her other Devices and her Recovery 
 The Owner's Decision Policy as published, a label with no form, which the Registry's Allocations cite; then AA's
 Review Binding for the chat:
 
-{J({"id": "1-000-001-000", "name": "Owner's Decision",
+{T("Policy")}{J({"id": "1-000-001-000", "name": "Owner's Decision",
     "description": "The record's Author, an Owner of the Domain or a Node acting for one, decided what it records."})}
 
-{J({"__typename": "ReviewBinding", "id": "Z-J70-000-00N", "policy": "1-000-001-005", "critical": True,
+{T("Binding")}{J({"__typename": "ReviewBinding", "id": "Z-J70-000-00N", "policy": "1-000-001-005", "critical": True,
     "securityContext": "Z-J70-000-006", "reviewer": "Z-J70-000-005"})}
 
 {G(CIPHER_SUITE_BLOCK)}
 
 Suite 1, as bruce-db publishes it in the Registry Domain (protection.md Section 3.2):
 
-{J({"id": "1-000-002-001", "name": "Suite 1", "contentHashType": 5, "signatureScheme": "Ed25519 (RFC 8032)",
+{T("CipherSuite")}{J({"id": "1-000-002-001", "name": "Suite 1", "contentHashType": 5, "signatureScheme": "Ed25519 (RFC 8032)",
     "keyWrapping": "X25519 with HPKE base mode, HKDF-SHA-512, ChaCha20-Poly1305 (RFC 9180)",
     "recordCipher": "XChaCha20-Poly1305", "chainDerivation": "HKDF-SHA-512",
     "tagFamily": "Poly1305, one-time", "poolBytesPerTag": 32, "shardingField": "GF(2^8), points 1 to 255"})}
@@ -960,7 +988,7 @@ Suite 1, as bruce-db publishes it in the Registry Domain (protection.md Section 
 
 {G(BLOCKS[12])}
 
-{J({"domain": "Z-J70-000-000", "principal": "Z-J70-000-002", "subBlock": "0000000000000000ZJ70000", "generation": 1,
+{T("Node")}{J({"domain": "Z-J70-000-000", "principal": "Z-J70-000-002", "subBlock": "0000000000000000ZJ70000", "generation": 1,
     "endpoints": [{"url": "https://aa.example/bruce-db", "serves": ["PULL", "SUBMIT"]}]})}
 
 ### 4.7. Peering and Pool
@@ -969,13 +997,13 @@ Suite 1, as bruce-db publishes it in the Registry Domain (protection.md Section 
 
 BB's record of the Peering with AA (example-chat.md Section 5), and its pool:
 
-{J({"domain": BB, "peer": "Z-J70-000-000", "securityContexts": ["Z-J70-000-006"], "direction": "BOTH",
+{T("Peering")}{J({"domain": BB, "peer": "Z-J70-000-000", "securityContexts": ["Z-J70-000-006"], "direction": "BOTH",
     "oversight": {"securityContext": BB_OVERSIGHT, "requires": "READ"}, "pool": BB_POOL,
     "sharding": {"n": 2, "k": 2, "t": 1},
     "routes": [{"shard": 1, "url": f"https://relay.provider-one.example/{AA_CANON}"},
                {"shard": 2, "url": f"https://relay.provider-two.example/{AA_CANON}"}], "status": "ACTIVE"})}
 
-{J({"id": BB_POOL, "peering": BB_PEERING, "size": 1048576, "consumed": 204816,
+{T("Pool")}{J({"id": BB_POOL, "peering": BB_PEERING, "size": 1048576, "consumed": 204816,
     "provenance": "exchanged in person, 2026-11-20; hardware source"})}
 
 ### 4.8. Descriptor
@@ -984,7 +1012,7 @@ BB's record of the Peering with AA (example-chat.md Section 5), and its pool:
 
 The chat Sequence's Descriptor:
 
-{J({"securityContext": "Z-J70-000-006", "sequenceType": "APPLICATION", "dataSetType": "ORDERED_LIST", "identification": "MADE",
+{T("Descriptor")}{J({"securityContext": "Z-J70-000-006", "sequenceType": "APPLICATION", "dataSetType": "ORDERED_LIST", "identification": "MADE",
     "conflictResolution": "ORDERED",
     "application": {"contentType": "application/json", "bytes": '{"about":"chat","schema":"Z-J70-000-00B"}'}})}
 
@@ -992,30 +1020,31 @@ The chat Sequence's Descriptor:
 
 {G(BLOCKS[15])}
 
-{J({"blockPrefix": "1J700000000000000000000", "reservation": "1J700000000000000000", "name": "Alice's household",
+{T("Allocation")}{J({"blockPrefix": "1J700000000000000000000", "reservation": "1J700000000000000000", "name": "Alice's household",
     "status": "ALLOCATED", "allocated": "2026-12-05", "policy": "1-000-001-000"})}
 
-{J({"blockPrefix": "1J700000000000000000000", "address": "bruce-id@example.com",
+{T("Contact")}{J({"blockPrefix": "1J700000000000000000000", "address": "bruce-id@example.com",
     "verifications": [{"time": "2026-12-05T10:02:11Z", "purpose": "new Block"}]})}
 
 ## 6. The Peering Security Context's messages
 
 {G(BLOCKS[16])}
 
-{J({"kind": "SEEKING", "prefix": "ZMXZ23N2D"})}
+{T("Announcement")}{J({"kind": "SEEKING", "prefix": "ZMXZ23N2D"})}
 
-{J({"prefix": "ZMXZ23N2D", "accepted": False, "reason": "within a Prefix held by another peer"})}
+{T("Answer")}{J({"prefix": "ZMXZ23N2D", "accepted": False, "reason": "within a Prefix held by another peer"})}
 
 ## 7. Messages on the wire
 
 {P('''The messages between a Client and a Trusted Node, between a Trusted Node and a compliance function, and between a
-Trusted Node and a relay, are never stored. Each is one of the `Message` union and carries `__typename` first, naming
-its type, so that a reader of example-chat.md can find it here. The compliance function's answer is a `Review`
-(Section 3.2), sent as a message.''')}
+Trusted Node and a relay, are never stored. Those between a Client, a Trusted Node and a compliance function implement
+the `Message` interface and carry `__typename` first, naming their type, so that a reader of example-chat.md can find
+it here. The compliance function's answer is a `Reviewed`, carrying its `Review` (Section 3.2). A relay is asked with
+`Changes` and answers with `Shard`s, each of one type, which need no `__typename`.''')}
 
 {G(BLOCKS[17])}
 
-{P('''The examples are in example-chat.md: `Submit` in Section 2, `ReviewRequest`, `Review` and `Rejected` in Section 3,
+{P('''The examples are in example-chat.md: `Submit` in Section 2, `ReviewRequest`, `Reviewed` and `Rejected` in Section 3,
 `Accepted` in Section 4, `Shard` in Section 6 and `Changes` in Section 7.''')}
 
 ## 8. Changes to make in the prose, and open decisions
@@ -1053,8 +1082,9 @@ its type, so that a reader of example-chat.md can find it here. The compliance f
   as an `UnknownBinding` whose `critical` the Node can still see; bruce-graphql's records generator handles both.
 - [x] **Discretion and `issuedBy` dropped** (11 December 2026): who decided is a record's Author, and a Policy is
   either bound by a Binding or cited by a record (domains.md Section 5); `Allocation.policy` cites Owner's Decision.
-- [ ] **`Message`** is still a union, which the records generator does not handle; whether the wire needs it, or each
-  endpoint takes and returns one known type, is for the transport's design (replication.md Section 10).
+- [x] **`Message` is an interface** (11 December 2026), not a union, with `contentHash` the field every message shares;
+  the compliance function answers with `Reviewed`, so that a stored Review carries no `__typename`, and a relay's
+  `Changes` and `Shard` are not Messages.
 - [ ] **registry.md's Allocation** writes `status` as `allocated` and `private-notice`; it should follow the enum's
   spelling, `ALLOCATED` and `PRIVATE_NOTICE`.
 - [x] **CipherSuites are records** with IDs `1-000-002-000` to `1-000-002-ZZZ`, Suite 1 `1-000-002-001`; an SC names
@@ -1068,3 +1098,15 @@ its type, so that a reader of example-chat.md can find it here. The compliance f
 """
 (HERE.parent / "record-types.md").write_text(doc, encoding="utf-8")
 print("written", doc.count("\n"))
+
+# The schema alone, which build.rs generates bruce-db's record types from.
+parts = [block.strip("\n") for block in BLOCKS + [CIPHER_SUITE_BLOCK]]
+schema = ("# Generated by docs/tools/record_types.py from the schema in docs/record-types.md; edit that script, not this file.\n\n"
+          + "\n\n".join(parts) + "\n")
+(HERE.parent.parent / "graphql").mkdir(exist_ok=True)
+(HERE.parent.parent / "graphql" / "records.graphql").write_text(schema, encoding="utf-8")
+print("written graphql/records.graphql", schema.count("\n"))
+(HERE.parent.parent / "tests").mkdir(exist_ok=True)
+(HERE.parent.parent / "tests" / "record_examples.json").write_text(
+    json.dumps(EXAMPLES, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+print("written tests/record_examples.json", len(EXAMPLES))

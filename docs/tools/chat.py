@@ -53,9 +53,8 @@ submit = {"__typename": "Submit", "contentHash": content_hash, "submission": sub
 review_request = {"__typename": "ReviewRequest", "contentHash": content_hash, "domain": AA, "securityContext": CHAT_SC,
                   "submission": submission_text, "signature": alice_signature}
 review_statement = {"contentHash": content_hash, "reviewer": COMPLIANCE, "decision": "ACCEPT"}
-review = {"__typename": "Review", "statement": canonical(review_statement),
-          "signature": {"key": COMPLIANCE_KEY, "value": COMPLIANCE_SIG}}
-review_part = {k: v for k, v in review.items() if k != "__typename"}
+review_part = {"statement": canonical(review_statement), "signature": {"key": COMPLIANCE_KEY, "value": COMPLIANCE_SIG}}
+review = {"__typename": "Reviewed", "contentHash": content_hash, "review": review_part}
 rejected_statement = {"contentHash": content_hash, "reviewer": COMPLIANCE, "decision": "REJECT", "reason": "Contains a card number"}
 rejected = {"__typename": "Rejected", "contentHash": content_hash, "reason": "Contains a card number"}
 aa_statement = {
@@ -79,9 +78,9 @@ bb_peering = {"domain": BB, "peer": AA, "securityContexts": [CHAT_SC], "directio
 record_length = len(canonical(stored_aa).encode())
 shard_body = {"peering": AA_PEERING, "sequence": 1042, "absoluteId": ABS, "index": 1, "n": 2, "k": 2, "t": 1,
               "length": record_length, "randomness": "INFORMATION_THEORETIC", "data": "Xc81Rm3kPq…"}
-shard1 = {"__typename": "Shard", "shard": canonical(shard_body), "signature": {"key": AA_NOTARY_KEY, "value": "Yk4pRw9tCm…"},
+shard1 = {"shard": canonical(shard_body), "signature": {"key": AA_NOTARY_KEY, "value": "Yk4pRw9tCm…"},
           "tag": {"pool": AA_POOL, "poolOffset": 204800, "value": "Ue7kDw2sLm…"}}
-changes = {"__typename": "Changes", "peering": BB_PEERING, "after": 1041, "limit": 100}
+changes = {"peering": BB_PEERING, "after": 1041, "limit": 100}
 bb_statement = {
     "notary": BB_NODE, "domain": BB, "time": "2026-12-04T09:15:40.017Z", "absoluteId": ABS, "objectId": ABS,
     "contentHash": content_hash, "admitted": {"kind": "TRANSFER", "peering": BB_PEERING, "from": AA, "routes": [1, 2]},
@@ -121,7 +120,8 @@ which is all records.md Section 2.5 asks of a signed text; this example keeps me
 them. Every member of every object is shown. Only the bytes of a signature, a tag
 and a Shard's data are abbreviated with …, since they hold no structure and cannot be real without keys; every Content
 Hash is real, the Type 5 ID of the SHA-512 digest of the bytes it names, which a reader can recompute from the text
-shown. Each message carries `__typename` first, naming its type in record-types.md Section 7. Terms in capitals are
+shown. Each message to or from a Client or a compliance function carries `__typename` first, naming its type in
+record-types.md Section 7. Terms in capitals are
 defined in the [glossary](glossary.md).''')}
 
 ## 1. The story
@@ -184,11 +184,12 @@ function, a Principal with Read in the Security Context through an Edge from AA'
 {P(f'''The compliance function reads the payload, decides, and composes a `ReviewStatement` naming the submission by its
 Content Hash, itself as reviewer, and its decision. That statement is the second signature envelope: the function signs
 its bytes with its own Key, so that the approval is the reviewer's own statement and not the Node's report of it, and
-answers with a `Review`, the statement text with the signature beside it. The statement text is:''')}
+answers with a `Reviewed` carrying its `Review`, the statement text with the signature beside it. The statement
+text is:''')}
 
 {J(review_statement)}
 
-The `Review` message:
+The `Reviewed` message, carrying the Review:
 
 {J(review)}
 

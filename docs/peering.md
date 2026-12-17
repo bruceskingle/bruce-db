@@ -6,11 +6,12 @@
 
 This document specifies how two Domains come to trust each other and exchange records: the Peering, the bilateral
 agreement each Domain records for itself; how it is established, from Cards or an invitation; how the Domains
-authenticate each other, by signatures against Dossiers, and the Shared Secret protection a Peering may add on its hops,
-a pool of pre-shared key material; what a Peering covers and in which direction; the routes records take, a direct pull
-or relays holding Shards; the
-Peering Security Context and the messages it carries; Foreign Members; what a Domain owns of the copies it receives; and
-how a Peering is suspended and ended.
+authenticate each other, by signatures against the Keys of each other's exported Principals, which replicate under the
+Peering, and the Shared Secret protection a Peering may add on its hops, a pool of pre-shared key material; what a
+Peering covers and in which direction; the routes records take, a direct pull or relays holding Shards; the Peering
+Security Context and the messages it carries; Foreign Members, and which of its Principals a Domain lets be members
+elsewhere; how records are shared across Domains, each Domain sovereign and owning its copy; and how a Peering is
+suspended and ended.
 
 It does not specify the checks a Trusted Node makes when a record arrives under a Peering, which are
 [perimeters.md](perimeters.md) Section 4.2; the Wegman-Carter authentication, the Sharding and the keys of a shared
@@ -110,11 +111,11 @@ Each Domain then writes, through its own Trusted Node:
 1. its **Peering record** in its Root SC (Section 2.1), with Admin there, which creates its **Peering Security Context**
    (Section 6) and writes the Domain's own record into it;
 2. the **Memberships** of the Foreign Members in the SCs it shares, each written with Admin in that SC, naming the
-   Principal's ID and its Domain's ID (domains.md Section 3.5), and the **Edge** by which its oversight SC reads them,
-   where its Peering record requires one;
-3. its **pool record** (Section 4.2), where the Peering adds Shared Secret. Nothing further is written: the first
-   Membership naming a Principal of the other Domain tells the Trusted Nodes to fetch and follow that Principal's
-   Dossier (Section 4.1), and the Domain's Nodes index gains the peer's Trusted Nodes' Principals to follow likewise.
+   Principal's ID and its Domain's ID (domains.md Section 3.5), each a Principal the other Domain exports to it (Section
+   7.1), and the **Edge** by which its oversight SC reads them, where its Peering record requires one;
+3. its **pool record** (Section 4.2), where the Peering adds Shared Secret. Nothing further is written: the public
+   records of the Principals each Domain exports to the other, and of its Trusted Nodes' Principals, replicate under the
+   Peering (Section 4.1).
 
 Each Domain's Trusted Nodes then pull the other's Peering Security Context over the routes, and the Peering is in force.
 Nothing in one Domain is written by the other at any step.
@@ -123,76 +124,37 @@ Nothing in one Domain is written by the other at any step.
 
 Every submission is signed by its Author and every Notarisation by its Notary, in every Domain and whatever Peering the
 record crosses (records.md Sections 3.1 and 4.3): a Peering adds nothing to that and takes nothing from it, and each
-Domain verifies what reaches it from the other, the Foreign Members' submissions at Ingestion and the records and
-Notarisations of the other Domain at Transfer (perimeters.md Sections 4.1 and 4.2), by those signatures. What a Peering
-decides is whether the hops between the two Domains carry Shared Secret protection as well, which it does by naming a
-pool: Wegman-Carter tags from that pool of pre-shared key material, and Sharding across the routes, for two Domains who
-want the hop to hold against
-unlimited computation or to outlast the signature scheme. The choice is the Peering's and not the SC's: an SC under one
-CipherSuite MAY be shared under a Peering with Shared Secret or without.
+Domain verifies what reaches it from the other, the records and Notarisations of the other Domain, its Principals'
+writes into this Domain's SCs among them, at Transfer (perimeters.md Sections 4.1 and 4.2), by those signatures. What a
+Peering decides is whether the hops between the two Domains carry Shared Secret protection as well, which it does by
+naming a pool: Wegman-Carter tags from that pool of pre-shared key material, and Sharding across the routes, for two
+Domains who want the hop to hold against unlimited computation or to outlast the signature scheme. The choice is the
+Peering's and not the SC's: an SC under one CipherSuite MAY be shared under a Peering with Shared Secret or without.
 
-### 4.1. Signatures and Dossiers
+### 4.1. Signatures and exported Principals
 
-The other Domain's Principals are verified by their signatures, against Keys which the Domain keeps
-current from the source. A **Dossier** is everything another Domain needs to verify a Principal over time: its record,
-its Keys as they are rolled and retired, and the Delegations it has granted, since its installations sign as Actor for
-it. It is the public part of the Principal's SC (domains.md Section 3.3). Without a Dossier a Domain could check a
-signature only against the Keys in the Card, which go stale the first time a Key is rolled.
+The other Domain's Principals are verified by their signatures, against Keys which replicate from the source. A Domain
+sends each peer the **public records** of every Principal it exports to that peer (Section 7.1), and of its Trusted
+Nodes' Principals, which it always exports: the Principal's record; its Keys, signing and wrapping, as they are written,
+rolled and retired; its Devices; the Delegations it has granted, since its installations sign as Actor for it; and its
+public profile, such as its name and how to reach it. They are kept in the Domain's Public SC (domains.md Section 4.9),
+which a peer follows as one SC, with a Lane for each of the sending Domain's Trusted Nodes whatever the number of
+Principals, and of which the sending Nodes serve it only the records of Principals exported to it, and of their own
+Principals. Its Memberships are not among them, since they would show where a Chinese Wall runs. Nothing private
+travels, and no wrapped SC Key: a wrap for a Foreign Member is a record of the SC it opens, written by that SC's Admins,
+and goes where that SC goes (protection.md Section 6.4).
 
-A Principal's own Domain serves its Dossier by ID to whoever already holds the ID, at the endpoints its Domain record
-lists, with no further authentication, since all of it is public and an ID is unguessable within its Block. The endpoint
-MUST NOT list Principals, MUST answer an unknown ID exactly as it answers one it may not serve, and SHOULD throttle a
-source which asks for many. A Dossier is a handful of records, so it follows no Lane: a Domain's Trusted Nodes re-fetch
-the Dossiers of the Foreign Principals they follow (domains.md Section 6) periodically, and at once when a signature
-names a Key they do not hold or fails against those they do.
+The receiving Domain admits the public records at Transfer, as it does the Peering Security Context's, and keeps them
+under the hash key of the Domain they belong to (records.md Section 8). A Key rolled reaches the peer by Replication as
+soon as it is written, so a signature is checked against current Keys with no fetching, and no endpoint serves them to
+anyone who asks. When a Principal stops being exported nothing more of it is sent, and the peer keeps what it holds. An
+earlier version of this document had a Domain fetch these records, as a peer Principal's **Dossier**, by ID from an
+unauthenticated endpoint, and fetch them again from time to time.
 
-The other Domain's Notarisations are verified the same way, against the Keys of the Principals of its Trusted Nodes,
-whose Dossiers are followed from the copy of the peer's Nodes index in the Peering Security Context. The guarantee rests
-on the signature scheme's computational assumptions, and the chain of Notarisations can be checked by anyone holding the
-Notaries' public Keys, in any Domain and at any later time.
-
-### 4.2. Shared Secret on the hops
-
-Where the Peering adds Shared Secret, the two Domains hold a **pool** of pre-shared key material, exchanged when the
-people met or by
-Shards over several channels, which their Trusted Nodes consume and never reuse. Each record crossing a hop between the
-Domains carries a Wegman-Carter tag which names the pool it was made from, by ID, and the offset of the material used,
-so that a tag can be verified after the Peering has moved to a new pool, and the receiver verifies the tag against the
-same material; the mechanism and its parameters are the Protection document's. The
-guarantee holds against unlimited computation, because it rests on no computational assumption, and it is pairwise: only
-the two parties to the hop can verify a tag, so the tag is verified at the Perimeter and not kept, and the Notary's
-signature remains what anyone else checks (records.md Section 4.3).
-
-Each Domain's pool record, in its Root SC and copied into its Peering Security Context, names the pool by ID and states
-its size, the offset consumed so far and the material's provenance, never the material itself, which is kept by the
-Trusted Nodes as the Protection document specifies. A sender MUST persist the offset it is about to use before it sends
-a tag, so that a crash cannot reuse material. When the material is half consumed the Domain SHOULD announce it in the
-Peering Security Context, so that a top-up is arranged before the pool is exhausted; a Peering whose pool is exhausted
-is suspended until it is.
-
-A Foreign Member's submission at Ingestion is authenticated by its own signature in every case. Where the Peering adds
-Shared Secret and the submission travels as a record of the Foreign Member's own Domain, the hop's tag authenticates
-the carriage as well, and the Foreign Member's Domain vouches in its Notarisation for which Principal wrote it, as it
-vouches for everything it sends.
-
-## 5. Routes
-
-The records of the covered SCs travel from the sending Domain's Trusted Nodes to the receiving Domain's as the feed of
-the Peering's Lane: each sending Node writes the records it admits into the covered SCs to a feed for the Peering, and
-the receiving Node pulls from a Cursor, as it pulls from any peer (replication.md). What travels is the record
-as stored, value and metadata together, so that the receiver holds exactly what the sender held and the Notarisations
-are complete. The routes say where the receiver pulls from:
-
-- **A direct pull** from an endpoint of the sending Domain, which the Domain record lists. Two individuals sharing a
-  chat would prefer it: one route, a Sharding of 1, 1 and 1, and a tag on each record only if a pool is named. It needs
-  the sending Domain to be reachable, which a Domain behind a home router is not without a port opened, a tunnel, or a
-  rendezvous; how two such Domains find and reach each other is an open decision (Section 12), and until it is settled
-  they use relays.
-- **Relays**: Replicas, with Replicate on the Peering's feed and nothing else, run by anyone, a cloud provider or one of
-  the two Domains. With one relay it holds the records as stored, protected by the SC's encryption if any; with several,
-  the sending Node splits each record into Shards with fresh randomness, writes one Shard to each relay, and the
-  receiver reconstructs from any k of them, so that a relay holding fewer than t Shards learns nothing, whatever the
-  cipher's fate. Each relay serves its Shards by Cursor to whoever authenticates under the Peering, and nothing else.
+The other Domain's Notarisations are verified the same way, against the Keys of its Trusted Nodes' Principals, whose
+public records always cross, and which the copy of the peer's Nodes index in the Peering Security Context names. The
+guarantee rests on the signature scheme's computational assumptions, and the chain of Notarisations can be checked by
+anyone holding the Notaries' public Keys, in any Domain and at any later time.
 
 A relay is a Replica in the sense of perimeters.md Section 3: it decides nothing, verifies a Shard's signature, by the
 sending Node, and its tag where there is a pool, and is trusted with durability and reach alone. The example uses two
@@ -210,12 +172,13 @@ one, like everything else, and its history is the Peering's audit trail. It hold
 | Message       | Written by     | Meaning                                                                           |
 | ------------- | -------------- | --------------------------------------------------------------------------------- |
 | Domain record | an Owner       | the Domain's record: its Blocks and endpoints, without sharing the Root SC        |
-| Nodes         | an Owner       | the Trusted Nodes' Principals, whose Dossiers the peer follows                    |
+| Nodes         | an Owner       | the Trusted Nodes' Principals, whose public records the peer receives             |
 | Memberships   | the Perimeter  | copies of each shared SC's Memberships as they change, for the peer's Write check |
 | Seeking       | an Owner       | the Domain is obtaining a Block or Private Prefix, named (domains.md Section 2.2) |
 | Held          | an Owner       | the Domain now holds it; nothing was issued from it before this                   |
 | Answer        | a Trusted Node | the peer accepts an announced Block, or refuses a Private Prefix which clashes    |
-| Refused       | a Trusted Node | a Transfer this Domain refused, by Absolute ID, with the check which failed       |
+| Refused       | a Trusted Node | a Transfer this Domain refused, by Version ID, with the check which failed       |
+| Export        | an Owner, or the Perimeter | a Principal of this Domain allowed or forbidden to the peer (Section 7.1) |
 | Pool          | an Owner       | the pool record and its consumption; a top-up arranged, or a new pool named       |
 | Routes        | an Owner       | a change of routes or Sharding, effective from a named sequence number            |
 | Suspended     | an Owner       | the Domain stops sending and accepting, with a reason                             |
@@ -246,32 +209,113 @@ sequenceDiagram
 A member of an SC which is a Principal of another Domain is a Foreign Member (domains.md Section 3.5). Any SC MAY hold
 one where the Foreign Members Policy allows it, which it does unless a Binding on the SC or one above it forbids
 (domains.md Section 5). The Membership names the Principal's ID and its Domain's ID, is written with Admin in the SC
-like any other, and is in force only while a Peering with that Domain covering the SC is in force. The Foreign Member
-is authenticated by its signature against its Dossier (Section 4.1), and by the hop's tag as well where the Peering adds
-Shared Secret.
+like any other, and is in force only while a Peering with that Domain covering the SC is in force, and while that Domain
+exports the Principal to this one (Section 7.1). The Foreign Member is authenticated by its signature against the Keys
+its public records give (Section 4.1), and by the hop's tag as well where the Peering adds Shared Secret.
 
-A Foreign Member with Read pulls the SC from the holding Domain's Perimeter, or from a Replica of it, as the member it
-is, and its Domain receives the SC's records by Transfer where the Peering sends them. A Foreign Member with Write
-submits to the holding Domain's Trusted Node, and its write is an Ingestion at that Domain's Perimeter, notarised by
-that Domain's Node and taking its place in that Domain's feed (perimeters.md Section 4.1); where the Peering adds Shared
-Secret the submission travels as a record of its own Domain, carried by the hop, and the holding Domain admits it from
-there. The
-Foreign Member never has a Principal in the holding Domain, and the holding Domain never holds anything of it but a
-Membership and copies of its public records.
+### 7.1. Exporting a Principal
 
-## 8. Copies across Domains
+Whether a Principal may be a member of another Domain's SCs is its own Domain's decision, since it is that Domain's
+Principal, as which of its SCs a Principal of another Domain joins is the holding Domain's. A Principal is **exported**
+to a peer as the most specific of three statements of its Domain says:
 
-A record Bruce shares with Jeff is held in both Domains. Jeff's Domain keeps its copy as its Author wrote it, under the
-hash key of its Domain of origin (records.md Section 8), encrypted under Bruce's SC's keys if that SC is encrypted, with
-the Author's signature and every Notarisation it gathered, so that Jeff can prove who wrote it and cannot change it. The
-copy is Jeff's Domain's own, as every record it has admitted is: Jeff's retention rules apply to Jeff's copy as Bruce's
-apply to his, and Jeff's oversight reads it. A recall, or a request to delete, is a Proposal to the other Domain
-(records.md Section 7), which it may honour or not; the system never enforces one Domain's wishes on another's store.
-What a Foreign Member fetched before it was removed remains fetched (domains.md Section 4.7).
+1. **The Domain's default**, a Binding of the External Principals Policy (domains.md Section 5) on the Root SC: allowed
+   or forbidden. With no Binding Principals are exported, so a household binds nothing; an enterprise which wants each
+   export granted binds forbidden.
+2. **For one peer**, a Binding of the same Policy naming the Peering: allowed, forbidden, or only those listed.
+3. **For one Principal and one peer**, an **Export** record in the Peering Security Context (Section 6): an Object whose
+   ID is the Compound ID of the Principal and the peer Domain, saying allowed or forbidden, written by an Owner, each
+   change a new Version, so that granting and withdrawing keep their history. A Domain which exports only those listed
+   writes one for each.
 
-The keys by which a Foreign Member reads an encrypted SC reach it as they reach any member, through a
-SecurityContextMemberKey; how that record reaches it across the Peering, and how a removal is followed by a new key,
-are the Protection document's.
+Deciding is therefore at most three lookups, each of records every Trusted Node holds, whatever the number of Principals
+or peers.
+
+A Domain enforces its own decision. A Client talks only to its own Domain's Trusted Nodes (domains.md Rule 7), so a
+Principal's writes leave its Domain only through its Domain's Perimeter, and a peer's records reach it only from there
+(Section 7.2); a Trusted Node neither sends a Principal's writes to a peer, nor serves it the peer's records, unless the
+Principal is exported to that peer. The peer learns the decision from what crosses: an exported Principal's public
+records (Section 4.1), and, when one stops being exported, an Export record forbidding it, which the Perimeter writes
+whichever of the three statements changed. A Perimeter refuses a Membership naming a Principal of another Domain whose
+public records it does not hold under a Peering, or whom an Export record forbids, and a Foreign Membership of a
+Principal no longer exported ceases to be in force. Each Domain decides only what is its own: the Principal's Domain
+whether it may be a member elsewhere, and the holding Domain of which of its SCs.
+
+### 7.2. Reading and writing
+
+A Foreign Member's Client talks only to its own Domain's Trusted Nodes, for the holding Domain's SCs as for its own
+Domain's, so a Peering which gives a Foreign Member Write carries the SC both ways:
+
+- **Reading.** The member's Domain receives the shared SC's records by Transfer under the Peering, and serves them to
+  the member as the member's Memberships in the holding Domain allow, which its Trusted Nodes know from the copies the
+  holding Domain's Peering Security Context carries (Section 6).
+- **Writing.** The member submits to its own Domain's Trusted Node, as Jeff, a Principal of BB, writes into Bruce's SC
+  in AA. BB's Node checks the submission at Ingestion as far as BB can: its form, the Author's signature, that Jeff is
+  exported to AA and holds Write in the SC by the copy of its Memberships, and that its IDs lie in BB's Blocks
+  (perimeters.md Section 4.1). It notarises it, answers Jeff's Client with its Notarisation, and sends the record to AA
+  by Transfer, where AA's Trusted Node admits it, notarises it, and puts it in AA's feed like any Transfer
+  (perimeters.md Section 4.2). The record is AA's, in AA's SC, and its hash key names AA (records.md Section 8).
+- **Pending until accepted.** BB holds its copy as pending, and Jeff's Client shows the record as not yet accepted,
+  until AA's Notarisation returns with the record under the Peering and the copy's metadata gains it (records.md
+  Sections 3.1 and 4.4). A refusal returns as a Refused message in AA's Peering Security Context (Section 6): BB drops
+  its copy and tells Jeff's Client, where the pending record becomes a Local Exception (exceptions.md Section 2),
+  resolved there, by re-encrypting under AA's new SC Key for instance.
+
+The Foreign Member never has a Principal in the holding Domain, and the holding Domain holds nothing of it but a
+Membership, its public records, and what it wrote into the holding Domain's SCs. A write is accepted only when both
+Domains have a Trusted Node awake: the member's own to send it, and the holding Domain's to admit it.
+
+## 8. Sharing across Domains
+
+### 8.1. Each Domain is sovereign
+
+No Domain has any control over another. Two Domains may be in different legal jurisdictions, under different laws on
+keeping and deleting data, or may belong to enterprises in different industries with different regimes of regulatory
+compliance, and each answers to its own. A Peering is an agreement to exchange records, not a grant of authority over
+the other's store.
+
+### 8.2. A Domain owns its copy
+
+A Domain owns the copy of every record it holds. It may not own the copyright in what the record says, but it owns the
+electronic copy. The legal entity which owns a Domain may be under a legal or moral duty to keep, or to delete, what it
+holds, and bruce-db carries out its Owner's wishes as fully as it can.
+
+This acknowledges what has physically happened when records are shared: a copy has been exchanged, and nothing in one
+Domain can make another act on its copy. Software written to try would not change that, since a Domain's Owner may run
+whatever software it chooses, and bruce-db is open source. bruce-db therefore never pretends otherwise.
+
+### 8.3. What sharing grants
+
+When a Principal A of Domain AA shares records with a Principal B of Domain BB, by making B a member of an SC (Section
+7), the default is that AA grants BB a perpetual licence to use the records, and permits B to read them. BB keeps its
+copy as the Author wrote it, encrypted under the SC's keys if the SC is encrypted, with the Author's signature and every
+Notarisation it gathered, so that B can prove who wrote it and cannot change it.
+
+In general an Object's earlier Versions are all kept, and an application which uses them may show them. Deleting an
+Object is, in the usual case, adding a Version which marks it deleted, a **tombstone**, to its Versions; it reaches BB
+as any other Version does, as part of the Object's history, not as an instruction to delete.
+
+### 8.4. Removing a member
+
+When a Principal is removed from an SC, its Membership is given a new Version with no Permissions, which is a
+Membership's tombstone (domains.md Section 4.7). That Version crosses into the member's Domain as the SC's other
+security records do, and the member loses access to everything in the SC: every Trusted Node, in either Domain, checks
+access against the Memberships it holds. What the member fetched before remains fetched, and BB's copy of the SC remains
+BB's, under BB's own Policies; in an encrypted SC nothing written after the removal is under a key the member had
+(protection.md Section 6.5).
+
+### 8.5. Retention and deletion stay within a Domain
+
+A Retention Policy, or any deletion, is internal to its Domain. AA and BB each delete the data they hold by their own
+Policies, independently of each other, and no message about deletion crosses a Domain's boundary: not a Retention
+Binding, not a request to delete, not the destruction of a key. A Domain which destroys a key reaches its own copies
+with it, its backups and Replicas among them, but not another Domain's, which holds the keys it was given through its
+members' wraps and keeps or destroys them by its own Policies (protection.md Section 6.6).
+
+A record's expiry (protection.md Section 6.6) travels with it, as part of the record and not as a message, and a
+receiving Domain honours it by default, deleting its copy once the expiry has passed, unless its own Policies say
+otherwise, as a hold does for a duty to keep (domains.md Section 5). Deleting an SC deletes the deleting Domain's copies
+only, and its deletion record stays in that Domain.
 
 ## 9. Suspension and ending
 
@@ -283,8 +327,8 @@ changes.
 
 Ending is Ended in the Peering Security Context and a final Version of the record. From the Notary's time of that
 Version, every Membership under the Peering ceases to be in force in the ending Domain, and the peer's follow on reading
-it; copies already held remain the holding Domain's own, as Section 8 says, and the Peering Security Contexts remain as
-the audit trail.
+it; copies already held remain the holding Domain's own, as Section 8.2 says, and the Peering Security Contexts remain
+as the audit trail.
 
 A Peering once ended is never resumed: a new one is made, with new records. Suspension already stops everything, so
 ending is kept for what is irreversible, and that is what distinguishes the two. Once a Peering is ended a Domain MAY
@@ -306,18 +350,28 @@ built now.
 
 - A Peering is two records, each Domain's own, and a record flows only where both agree; the record's fields are listed,
   status among them.
-- Signatures against Dossiers authenticate everything, always; a Peering says whether Shared Secret, a pool with tags
-  and Sharding, is added on its hops. Foundations' two alternative methods are gone.
+- Signatures against the Keys of each Domain's exported Principals, which replicate under the Peering, authenticate
+  everything, always; an earlier version fetched them as Dossiers by ID from an endpoint; a Peering says whether Shared
+  Secret, a pool with tags and Sharding, is added on its hops. Foundations' two alternative methods are gone.
 - Routes are specified: a direct pull or relays, relays being Replicate-only Replicas holding records or Shards; the
   example's two relays with n = 2, k = 2, t = 1.
 - The Peering Security Context is specified with its messages, Block announcements and answers, Membership copies,
   refused Transfers, pool and route changes, suspension and ending.
 - Suspension and ending are specified; a Foreign Membership is in force only while its Peering is.
+- A Foreign Member reads and writes the holding Domain's SCs through its own Domain's Trusted Nodes, never the holding
+  Domain's: its Domain ingests and notarises its writes and sends them by Transfer, holding them pending until the
+  holding Domain's Notarisation returns, and its Domain decides, by default and per peer by Binding and per Principal by
+  Export record, whether it may be a Foreign Member at all.
+- Sharing across Domains is set out as a general model: each Domain is sovereign and owns its copy; sharing grants a
+  perpetual licence; a removal is a Membership's tombstone which crosses the boundary; retention and deletion never do.
 - Foundations' 12.7, Jeff as a Principal of Bruce's Domain for Smart Home 0.6.0, is not carried over: Jeff is a Foreign
   Member under a Peering from the start.
 
 ## 12. Open decisions
 
+- [ ] **Retention as a term of a Peering**, for later: Domains negotiating retention and destruction, such as a Domain
+      of origin making "delete means you will physically delete" a condition of sharing, which the receiving Domain
+      accepts or refuses.
 - [ ] **Direct pull between Domains behind home routers**: a rendezvous service, a tunnel, or relays only.
 - [ ] **The pool's top-up**: by meeting again, by Shards over several channels, or by a key agreement under the
   signature scheme while it stands; the Protection document's.

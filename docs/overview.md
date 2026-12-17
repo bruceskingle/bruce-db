@@ -15,16 +15,16 @@ The overall architecture of bruce-db is highly distributed and massively scalabl
 consistency in the design to support that scale, but individual Records can be owned by specific entities in the system
 in order to allow for transactional updates and resource allocation scenarios.
 
-Every Record in the database has a unique ID referred to as its Absolute ID. These IDs are never reused and the content
+Every Record in the database has a unique ID referred to as its Version ID. These IDs are never reused and the content
 referred to by that ID is never updated. An mutable resource is represented as a sequence of Record Versions, each of
-which is immutable and has its own Absolute ID. The Absolute ID of the initial version of a mutable resource is referred
+which is immutable and has its own Version ID. The Version ID of the initial version of a mutable resource is referred
 to as the Base ID of the resource. bruce-db can store a Sequence of Records efficiently and can query the first and last
 members of that Sequence quickly. Where a Sequence consists of the various Versions of a mutable resource, the latest
 Record Version represents the current state of that resource. The distributed nature of the database results in an
 eventual consistency model for the database in ths regard.
 
 When updating a mutable resource (creating a new Record Version of some existing Record) the new Record contains both the
-Base ID and the Absolute ID of the Record from which is was created (modified from). This means that a scenario in
+Base ID and the Version ID of the Record from which is was created (modified from). This means that a scenario in
 which two concurrent updates of the same resource can be detected and resolved (eventually).
 
 A Sequence may also be formed from a list of references to or copies of some collection of Records, and this mechanism

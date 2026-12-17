@@ -32,10 +32,11 @@ Six properties hold throughout, each for a reason given where it bites:
 2. **The server keeps no state about its readers.** Every request carries all that is needed to answer it, its Cursor;
    a Node never remembers who pulls from it, how far they have got, nor waits for them, for example to compact only
    what every reader has read. That works for a handful of Nodes and ties them together; this does not.
-3. **Storing is idempotent.** A Version has one Absolute ID, and a Node which is given a Version it holds changes
-   nothing and journals nothing. Order and repetition therefore do not matter, every Node which receives the same
-   Versions holds the same Versions, and which is the head of an Object is decided by the Sequence's
-   ConflictResolutionPolicy alike on every Node (records.md Section 6).
+3. **Storing is idempotent.** A Version has one Version ID, and a Node which is given a Version it holds changes
+   nothing and journals nothing, unless the copy carries Notarisations the Node lacks, which it adds (records.md Section
+   3.1); a merge is a union, so it too is idempotent. Order and repetition therefore do not matter, every Node which
+   receives the same Versions holds the same Versions, and an Object's heads, and which of them is current, are
+   decided from the graph of Predecessors alike on every Node (records.md Section 6).
 4. **Nothing reads in proportion to the size of the store**, except a Full Copy, which reads it once, a page at a time.
    Catching up reads what is new; a reader too far behind is told so, never served by a scan.
 5. **One feed for peers and Clients.** A Client following changes, a decider or a display (perimeters.md Section 8),
@@ -56,7 +57,7 @@ again (Section 2, property 3), which is also why a record cannot loop: one which
 The numbers belong to a **generation** of the store, recorded in the Node's record in the Domain's Nodes index
 (domains.md Section 6) and changed when the store is restored from a backup or rebuilt, since a restored store's
 numbers would otherwise be given again to different records. The generation and the number together are what the Node
-puts in the Suffix of every Absolute ID it assigns (bruce-id.md Section 8).
+puts in the Index of every Version ID it assigns (bruce-id.md Section 8).
 
 ### 3.2. The feed and the Cursor
 
@@ -140,7 +141,7 @@ may read, so that its cost follows what it may see, not the size of the store.
 **A writer is a Node, never a person.** Every record enters a store through a Trusted Node, which checked it and, unless
 it is itself the Author, notarised it (perimeters.md Section 4), and the Lane is that Node's. A chat room with a
 thousand members whose messages enter through three edge servers has three Lanes, not a thousand; each record still
-names its Author, which is what the Ordered policy and the audit trail use, and its metadata names the Node through
+names its Author, which is what the standard tie-break and the audit trail use, and its metadata names the Node through
 which it came, which is its Lane (records.md Section 3.1).
 
 ```mermaid
@@ -290,12 +291,21 @@ Where several instances of one Client follow the same Sequence, for resilience, 
 must be the only ones, the Owned Sequence's rule that a write names the head as its Predecessor (records.md Section 7)
 serialises them, so that no lease or leader is needed and the loss of any instance loses nothing.
 
+A Client Node (perimeters.md Section 3) follows the SCs it may read as any reader does, holding the Volumes it chooses
+(Section 7), such as a phone holding recent months and fetching older ones when asked. Its pending records (records.md
+Section 4.5) are not replicated, since no Node of the Domain holds them as valid: they go to a Trusted Node by
+Ingestion, after the Client Node has replicated, so that it holds the Domain's changes before it submits. The Trusted
+Node answers with its Notarisation, which the Client Node adds to its copy; the record then reaches every Node by
+Replication like anyone else's, and reaches the Client Node as a Version it already holds, whose metadata it merges
+(records.md Section 3.1). What a Trusted Node refuses stays with the Client Node as a Local Exception, in the Kind
+`local`, which is never replicated (exceptions.md Section 2).
+
 ## 9. Changes from foundations.md and design.md
 
 For checking against the masters, this document departs from them as follows:
 
 - A Cursor names the Node by its Principal's ID and carries the store's generation from the Node record, in place of
-  design.md's store ID in `state.json`; the generation is also what an Absolute ID's Suffix carries.
+  design.md's store ID in `state.json`; the generation is also what a Version ID's Index carries.
 - A Node serves a reader only the SCs it may read, and a record it leaves out still advances the reader's Cursor.
 - A record which arrives before what it depends on is held aside, neither stored as valid nor refused (Section 3.4).
 - The Journal is kept by the hour and compacted hours are kept for catching up, as design.md's "The journal by the

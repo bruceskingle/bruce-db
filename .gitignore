@@ -24,3 +24,6 @@ rustc-ice-*.txt
 #.idea/
 # Claude Code project locks
 .claude-lock.json
+
+# Links to local checkouts of libraries, see bruce-method-release link
+.cargo/config.toml

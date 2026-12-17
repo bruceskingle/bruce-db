@@ -1,5 +1,29 @@
 # ChangeLog
 
+# Release 0.5.0
+
+## New
+
+- **The record types,** `records`, generated from the schema in docs/record-types.md: the record and its signed
+  texts, the System Entities, the Registry's records and the messages of Replication, each read and written as the JSON
+  that document shows, with the types of its scalars in `scalars`, each read strictly in one form.
+- **Records signed and admitted,** `record`: a submission composed once as a signed text and signed by its Author,
+  named by its Content Hash; a Trusted Node's checks of it, its hash, its form, its Author's signature and its Version
+  Time, before it assigns its Absolute ID and notarises it; and a check of a stored record, from its bytes and the Keys
+  alone, of its hash, its Author's signature and its chain of Notarisations.
+- **Founding,** `founding`: a Domain and its first Owner made in one operation, every record signed by the founder and
+  notarised by the founding Node, with an optional start date from which they are in force, so that data kept before
+  the Domain existed can be brought in. bruce-db's indexes, `index`, are named by their owner and a well-known ID.
+- **A file backend for records,** `storage`: every Version kept, under a sort key ending with its Absolute ID, a copy
+  arriving with more Notarisations merged into the one held, a Journal of an hour a file, compacted into a file a day
+  for each Sequence and then kept for three days, and every line checksummed, a damaged one skipped and noted. Sequences
+  are spread over directories by a CRC32 of their hash keys, evenly whatever kind of ID they have.
+- **A Key Store,** `keystore`: a machine's private keys in one file protected by a passphrase, through Argon2id, the
+  keys encrypted under AES-256-GCM in a COSE_Encrypt0 whose header cannot be altered, zeroised when it is locked;
+  signing is done inside it, so an application never handles a signing key.
+- **A command line,** `bruce-db`, with the `cli` feature: founds a trial Registry Domain, a Key Store and a store in a
+  new directory, and lists and checks a store's records.
+
 # Release 0.4.0
 
 ## New

@@ -1,0 +1,17 @@
+[package]
+name = "bruce-db-browser"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "A desktop browser of a bruce-db store: its Sequences, records, Notarisations and checks"
+publish = false
+
+# Its own workspace, so that the library's CI, which runs on Linux without a desktop's libraries, does not build it,
+# and the folder opens on its own.
+[workspace]
+
+[dependencies]
+bruce-db = { path = ".." }
+dioxus = { version = "0.7.10", features = ["desktop"] }
+serde_json = "1"
+anyhow = "1"

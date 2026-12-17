@@ -36,14 +36,16 @@ collects, is 9,431 records and 11.84 MB a day.
 
 ## 3. What this means for bruce-db
 
-- **Versions.** The household writes 16,739 Versions a day, 6.1 million a year, 8,665 of them from one source every 10
-  seconds. Under [records.md](records.md) each takes a Type 1 Absolute ID, a Base ID of the Node's with a Suffix, so
-  the Node's Block is untouched by them: 130 bits of Suffix would take 10^28 years to use at this rate.
+- **Records.** The household writes 16,739 records a day, 6.1 million a year, 8,665 of them from one source every 10
+  seconds. Under [records.md](records.md) a reading's ID is built from the thing read and its slot, and any other record
+  takes a Version ID the Node allocates, expected to be a Type 1 ID, a Base ID of the Node's with an Index, so the
+  Node's Block is untouched by them: 130 bits of Index would take 10^28 years to use at this rate.
 - **Entities.** The things named once are few: the gateway and its four meters, the hub and the zappi, the meter and the
   Home Mini, the device and its two climate series, the Sequences and the Domain's own Principals, Security Contexts and
   Keys. A few dozen Base IDs; a sub-Block of three characters, 32,768 IDs, is more than a household Node will use.
-- **Observations.** Every reading is an Observation whose Object ID is a Type 2 or 3 Timestamped ID of the thing read,
-  the gateway's at 10-second slots, so two devices reading the same gateway write Versions of the same Objects.
+- **Observations.** Every reading is an Observation whose ID is a Type 2 or 3 Timestamped ID whose Base ID is the ID of
+  its Observation Sequence, the gateway's snapshots at 10-second slots, so two devices reading the same gateway write
+  records of the same Observations.
 
 ## 4. The device's records on the current model
 
@@ -64,8 +66,7 @@ below are of exactly the records shown.
 | The capture device, a system Principal and Node | `Z-J70-001-003` |
 | The device's signing Key | `Z-J70-001-004` |
 | The readings' Security Context, a clear one | `Z-J70-001-005` |
-| The Powerwall gateway, the Entity observed | `Z-J70-001-006` |
-| The `tesla.snapshot` Sequence, its Descriptor's Absolute ID | `10000000000000000ZJ7000100300000000000000000000000001` |
+| The gateway's snapshots, an Observation Sequence: its ID, the Base ID of its Observations | `Z-J70-001-006` |
 
 The submission text the device composes for one Tesla snapshot, pretty-printed, the payload cut short. The payload is
 the gateway's reply as a string, 1,063 bytes of JSON with 92 quotation marks, each of which the string escapes; the
@@ -139,7 +140,7 @@ Where the Tesla snapshot's 1,271 bytes of envelope go, in the wire form:
   submission text and two more each when the text is itself a string in the Version, with the submission's own
   quotation marks escaped once; a JSON payload inside JSON inside JSON pays about three bytes a quotation mark. The
   detached layout pays only the first level, 92 bytes, since the submission text is written as it was signed.
-- **Identifiers, 460 bytes.** The Absolute ID appears twice, in the sort key and the Version, the Object ID twice, in
+- **Identifiers, 460 bytes.** The Version ID appears twice, in the sort key and the Version, the Object ID twice, in
   the Version and the submission, the Sequence twice, in the hash key and the submission, and the device's own ID three
   times, as Author, as Node and as its Key's owner: the store's seven in the Canonical form of 27, 40 or 53 characters,
   the submission's four in the Base64 form of 23, 35 or 46.

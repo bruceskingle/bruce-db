@@ -9,7 +9,16 @@ readme = "README.md"
 keywords = ["database", "nosql", "replication", "embedded", "esp32"]
 categories = ["database-implementations", "embedded"]
 # Only for working on the crate, not for building it.
-exclude = [".github", "AGENTS.md", "docs/Release.md"]
+exclude = [".github", "AGENTS.md", "docs/Release.md", "browser"]
+
+[features]
+# The command line, bruce-db, which founds trial stores and lists and checks them; off for a device's firmware.
+cli = ["dep:clap", "dep:rpassword"]
+
+[[bin]]
+name = "bruce-db"
+path = "src/bin/bruce-db.rs"
+required-features = ["cli"]
 
 [dependencies]
 anyhow = "1"
@@ -30,3 +39,25 @@ time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["std", "zeroize"] }
 x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
 getrandom = "0.2"
+# The record types, generated from graphql/records.graphql by build.rs, and their runtime, without its HTTP client.
+bruce-graphql = { version = "0.8.0", default-features = false }
+# The Key Store's local backend: Argon2id for the file key from a passphrase, AES-256-GCM inside a COSE_Encrypt0, the
+# CBOR it is written in, and zeroising the keys when it is locked (protection.md Section 4.6).
+argon2 = "0.5"
+aes-gcm = "0.10"
+coset = "0.3"
+ciborium = "0.2"
+zeroize = "1"
+
+[build-dependencies]
+bruce-graphql-builder = "0.8.0"
+
+# The command line's, see the cli feature.
+[dependencies.clap]
+version = "4"
+features = ["derive"]
+optional = true
+
+[dependencies.rpassword]
+version = "7"
+optional = true

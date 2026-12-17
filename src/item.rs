@@ -217,7 +217,7 @@ pub(crate) fn check(text: &str) -> anyhow::Result<()> {
 
 /// The CRC32 (IEEE, as zip's and Ethernet's) of parts, one after another, a byte at a time with CRC_TABLE, as every
 /// line read is checked, which a bit at a time made a noticeable part of reading a day of the Home Mini's readings.
-fn crc32(parts: &[&[u8]]) -> u32 {
+pub(crate) fn crc32(parts: &[&[u8]]) -> u32 {
     let mut crc = !0u32;
     for byte in parts.iter().flat_map(|part| part.iter()) {
         crc = (crc >> 8) ^ CRC_TABLE[((crc ^ u32::from(*byte)) & 0xff) as usize];

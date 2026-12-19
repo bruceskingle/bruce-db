@@ -164,7 +164,7 @@ fn Columns(model: Shared, sequence: Signal<Option<usize>>, record: Signal<Option
                 if let Some(view) = picked_record {
                     match &view.check {
                         Ok(()) => rsx! {
-                            div { class: "ok", "✓ Checks: its Content Hash, its Author's signature and its Notarisations" }
+                            div { class: "ok", "✓ Checks: its IDs, its Author's signature and its Notarisations" }
                         },
                         Err(error) => rsx! {
                             div { class: "failed", "✗ Fails its check: {error}" }
@@ -175,6 +175,15 @@ fn Columns(model: Shared, sequence: Signal<Option<usize>>, record: Signal<Option
                         for (name , value) in view.fields.iter() {
                             div { class: "name", "{name}" }
                             div { class: "value", "{value}" }
+                        }
+                    }
+                    if !view.attestation.is_empty() {
+                        h3 { "Attestation" }
+                        div { class: "fields",
+                            for (name , value) in view.attestation.iter() {
+                                div { class: "name", "{name}" }
+                                div { class: "value", "{value}" }
+                            }
                         }
                     }
                     h3 { "Payload" }

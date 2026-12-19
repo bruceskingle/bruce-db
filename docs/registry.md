@@ -19,12 +19,16 @@ or in bruce-id.md's own Terminology. "SC" means Security Context.
 
 The Registry is a bruce-db Domain, founded like any other, which allocates the Global range (bruce-id.md Section 6.4).
 Its own entities have IDs in the Class 10 range laid out in bruce-id.md Section 6.3: the Domain is `1-000-000-000`, its
-first Owner `1-000-000-001` and its Root SC `1-000-000-002`, and everything else it names, its other Security Contexts,
-its Node, its first Owner's Device and Keys, its Recovery Key and its Bindings, is issued in order from
-`1-000-010-000`, so that the Registry spends no Global Block on itself; its Versions and Sequences have Type 1 IDs under
-its Node's Base ID, as every Node's do ([records.md](records.md) Section 2.6). Its records are the System Entities
-bruce-db already has, so that a Registry Node can serve them, anyone can replicate them, and the first way of operating
-it, a git repository (Section 4), is a change of hosting away from a Node of its own. It has two Security Contexts:
+first Owner `1-000-000-001`, its Root SC `1-000-000-002`, its Public SC `1-000-000-003` and its Root SC's Domain
+Exceptions Sequence `1-000-000-004`, its first Owner's own SC `1-000-000-005`, its Directory, Nodes and Exceptions SCs
+`1-000-000-006` to `1-000-000-008`, the Exceptions SC's Domain Exceptions Sequence `1-000-000-009`, its sub-Blocks
+`1-000-000-00A` and their Proposals `1-000-000-00B`, and everything else it names, its
+other Security Contexts, its Node, its first Owner's Device and Keys, its Recovery Key and its Bindings, is issued in
+order from `1-000-010-000`, so that the Registry spends no Global Block on itself; its Versions and Sequences have Type
+1 IDs under its Node's Base ID, as every Node's do ([records.md](records.md) Section 2.6). Its records are the System
+Entities bruce-db already has, so that a Registry Node can serve them, anyone can replicate them, and the first way of
+operating it, a git repository (Section 4), is a change of hosting away from a Node of its own. It has two Security
+Contexts:
 
 - **The Allocations SC**, in the clear and replicable by anyone, holding the Allocations, the Block to Holder mapping
   which every Node's ownership check (bruce-id.md Section 9.2) reads, and the Policies and CipherSuites bruce-db

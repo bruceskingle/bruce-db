@@ -5,35 +5,43 @@
  },
  {
   "type": "Endpoint",
-  "json": "{\"url\": \"https://aa.example/bruce-db\", \"serves\": [\"PULL\", \"SUBMIT\", \"DOSSIER\"]}"
+  "json": "{\"url\": \"https://aa.example/bruce-db\", \"serves\": [\"PULL\", \"SUBMIT\"]}"
  },
  {
-  "type": "Submission",
-  "json": "{\"sequence\": \"Z-J70-000-007\", \"securityContext\": \"Z-J70-000-006\", \"author\": \"Z-J70-000-001\", \"actor\": \"Z-J70-000-004\", \"predecessors\": [], \"versionTime\": \"2026-12-04T09:15:30Z\", \"contentType\": \"application/json\", \"payload\": \"{\\\"schema\\\":\\\"Z-J70-000-00B\\\",\\\"text\\\":\\\"Hi Bob, are you free at 3?\\\"}\"}"
+  "type": "Record",
+  "json": "{\"__typename\": \"Object\", \"id\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"objectId\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"predecessors\": [], \"sequence\": \"Z-J70-000-007\", \"securityContext\": \"Z-J70-000-006\", \"author\": \"Z-J70-000-001\", \"actor\": \"Z-J70-000-004\", \"sortKey\": \"2026-12-04T09:15:30Z\", \"signedAt\": \"2026-12-04T09:15:30.112Z\", \"contentType\": \"application/json\", \"payload\": \"{\\\"schema\\\":\\\"Z-J70-000-00B\\\",\\\"text\\\":\\\"Hi Bob, are you free at 3?\\\"}\"}"
+ },
+ {
+  "type": "Record",
+  "json": "{\"__typename\": \"Observation\", \"id\": \"20000000000000000ZJ700000588000001NJ2V0D\", \"securityContext\": \"Z-J70-000-006\", \"author\": \"Z-J70-000-002\", \"signedAt\": \"2026-12-03T13:18:05.412Z\", \"contentType\": \"application/json\", \"payload\": \"{\\\"percentage\\\":74.5}\"}"
+ },
+ {
+  "type": "Record",
+  "json": "{\"__typename\": \"Exception\", \"id\": \"90000000000000000ZJ7000000S1NN0LDYBARRHTQ9K2F37R1QSXRLYQKW76Z2JPBLJPFQ790Y72HRP\", \"securityContext\": \"Z-J70-000-003\", \"author\": \"Z-J70-000-002\", \"signedAt\": \"2026-12-05T10:02:11.031Z\", \"kind\": \"HEADS\", \"subject\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"report\": {\"evidence\": [{\"id\": \"10000000000000000ZJ7000000200000000000000000000000CR8\", \"key\": \"Z-J70-000-008\", \"signedAt\": \"2026-12-05T10:01:58.2Z\"}, {\"id\": \"10000000000000000ZJ7000000200000000000000000000000CR9\", \"key\": \"Z-J70-000-00Q\", \"signedAt\": \"2026-12-05T10:01:59.64Z\"}], \"carried\": [], \"concerned\": [], \"referring\": []}}"
  },
  {
   "type": "ReviewStatement",
-  "json": "{\"contentHash\": \"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\", \"reviewer\": \"Z-J70-000-005\", \"decision\": \"ACCEPT\"}"
+  "json": "{\"id\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"reviewer\": \"Z-J70-000-005\", \"decision\": \"ACCEPT\"}"
  },
  {
   "type": "Review",
-  "json": "{\"statement\": \"{\\\"contentHash\\\":\\\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\", \"signature\": {\"key\": \"Z-J70-000-00D\", \"value\": \"Tq8wNc2vHd…\"}}"
+  "json": "{\"statement\": \"{\\\"id\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\", \"signature\": {\"key\": \"Z-J70-000-00D\", \"value\": \"Tq8wNc2vHd…\"}}"
  },
  {
   "type": "NotaryStatement",
-  "json": "{\"notary\": \"Z-J70-000-002\", \"domain\": \"Z-J70-000-000\", \"time\": \"2026-12-04T09:15:31.204Z\", \"absoluteId\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"objectId\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"contentHash\": \"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\", \"admitted\": {\"kind\": \"WRITE\", \"author\": \"Z-J70-000-001\", \"review\": {\"statement\": \"{\\\"contentHash\\\":\\\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\", \"signature\": {\"key\": \"Z-J70-000-00D\", \"value\": \"Tq8wNc2vHd…\"}}}}"
+  "json": "{\"notary\": \"Z-J70-000-002\", \"domain\": \"Z-J70-000-000\", \"time\": \"2026-12-04T09:15:31.204Z\", \"id\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"objectId\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"admitted\": {\"kind\": \"WRITE\", \"author\": \"Z-J70-000-001\", \"review\": {\"statement\": \"{\\\"id\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"reviewer\\\":\\\"Z-J70-000-005\\\",\\\"decision\\\":\\\"ACCEPT\\\"}\", \"signature\": {\"key\": \"Z-J70-000-00D\", \"value\": \"Tq8wNc2vHd…\"}}}}"
  },
  {
   "type": "Notarisation",
-  "json": "{\"statement\": \"{\\\"notary\\\":\\\"Z-J70-000-002\\\",\\\"domain\\\":\\\"Z-J70-000-000\\\",\\\"time\\\":\\\"2026-12-04T09:15:31.204Z\\\",\\\"absoluteId\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"objectId\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"contentHash\\\":\\\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\\\",\\\"admitted\\\":{\\\"kind\\\":\\\"WRITE\\\",\\\"author\\\":\\\"Z-J70-000-001\\\",\\\"review\\\":{\\\"statement\\\":\\\"{\\\\\\\"contentHash\\\\\\\":\\\\\\\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\\\\\\\",\\\\\\\"reviewer\\\\\\\":\\\\\\\"Z-J70-000-005\\\\\\\",\\\\\\\"decision\\\\\\\":\\\\\\\"ACCEPT\\\\\\\"}\\\",\\\"signature\\\":{\\\"key\\\":\\\"Z-J70-000-00D\\\",\\\"value\\\":\\\"Tq8wNc2vHd…\\\"}}}}\", \"signature\": {\"key\": \"Z-J70-000-00F\", \"value\": \"9hR2Km5xBt…\"}}"
+  "json": "{\"statement\": \"{\\\"notary\\\":\\\"Z-J70-000-002\\\",\\\"domain\\\":\\\"Z-J70-000-000\\\",\\\"time\\\":\\\"2026-12-04T09:15:31.204Z\\\",\\\"id\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"objectId\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"admitted\\\":{\\\"kind\\\":\\\"WRITE\\\",\\\"author\\\":\\\"Z-J70-000-001\\\",\\\"review\\\":{\\\"statement\\\":\\\"{\\\\\\\"id\\\\\\\":\\\\\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\\\\\",\\\\\\\"reviewer\\\\\\\":\\\\\\\"Z-J70-000-005\\\\\\\",\\\\\\\"decision\\\\\\\":\\\\\\\"ACCEPT\\\\\\\"}\\\",\\\"signature\\\":{\\\"key\\\":\\\"Z-J70-000-00D\\\",\\\"value\\\":\\\"Tq8wNc2vHd…\\\"}}}}\", \"signature\": {\"key\": \"Z-J70-000-00F\", \"value\": \"9hR2Km5xBt…\"}}"
  },
  {
   "type": "Version",
-  "json": "{\"absoluteId\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"objectId\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"submission\": \"{\\\"sequence\\\":\\\"Z-J70-000-007\\\",\\\"securityContext\\\":\\\"Z-J70-000-006\\\",\\\"author\\\":\\\"Z-J70-000-001\\\",\\\"actor\\\":\\\"Z-J70-000-004\\\",\\\"predecessors\\\":[],\\\"versionTime\\\":\\\"2026-12-04T09:15:30Z\\\",\\\"contentType\\\":\\\"application/json\\\",\\\"payload\\\":\\\"{\\\\\\\"schema\\\\\\\":\\\\\\\"Z-J70-000-00B\\\\\\\",\\\\\\\"text\\\\\\\":\\\\\\\"Hi Bob, are you free at 3?\\\\\\\"}\\\"}\", \"signature\": {\"key\": \"Z-J70-000-008\", \"value\": \"Lk3fWq9pZr…\"}}"
+  "json": "{\"id\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"objectId\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"submission\": \"{\\\"__typename\\\":\\\"Object\\\",\\\"id\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"objectId\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"predecessors\\\":[],\\\"sequence\\\":\\\"Z-J70-000-007\\\",\\\"securityContext\\\":\\\"Z-J70-000-006\\\",\\\"author\\\":\\\"Z-J70-000-001\\\",\\\"actor\\\":\\\"Z-J70-000-004\\\",\\\"sortKey\\\":\\\"2026-12-04T09:15:30Z\\\",\\\"signedAt\\\":\\\"2026-12-04T09:15:30.112Z\\\",\\\"contentType\\\":\\\"application/json\\\",\\\"payload\\\":\\\"{\\\\\\\"schema\\\\\\\":\\\\\\\"Z-J70-000-00B\\\\\\\",\\\\\\\"text\\\\\\\":\\\\\\\"Hi Bob, are you free at 3?\\\\\\\"}\\\"}\", \"signature\": {\"key\": \"Z-J70-000-008\", \"value\": \"Lk3fWq9pZr…\"}}"
  },
  {
-  "type": "StoredRecord",
-  "json": "{\"hashKey\": \"00000000000000000ZJ70000000/data/00000000000000000ZJ70000007\", \"sortKey\": \"2026-12-04T09:15:30Z/10000000000000000ZJ7000000200000000000000000000000CR7\", \"value\": {\"absoluteId\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"objectId\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"submission\": \"{\\\"sequence\\\":\\\"Z-J70-000-007\\\",\\\"securityContext\\\":\\\"Z-J70-000-006\\\",\\\"author\\\":\\\"Z-J70-000-001\\\",\\\"actor\\\":\\\"Z-J70-000-004\\\",\\\"predecessors\\\":[],\\\"versionTime\\\":\\\"2026-12-04T09:15:30Z\\\",\\\"contentType\\\":\\\"application/json\\\",\\\"payload\\\":\\\"{\\\\\\\"schema\\\\\\\":\\\\\\\"Z-J70-000-00B\\\\\\\",\\\\\\\"text\\\\\\\":\\\\\\\"Hi Bob, are you free at 3?\\\\\\\"}\\\"}\", \"signature\": {\"key\": \"Z-J70-000-008\", \"value\": \"Lk3fWq9pZr…\"}}, \"metadata\": {\"contentHash\": \"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\", \"nodeId\": \"Z-J70-000-002\", \"notarisations\": [{\"statement\": \"{\\\"notary\\\":\\\"Z-J70-000-002\\\",\\\"domain\\\":\\\"Z-J70-000-000\\\",\\\"time\\\":\\\"2026-12-04T09:15:31.204Z\\\",\\\"absoluteId\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"objectId\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"contentHash\\\":\\\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\\\",\\\"admitted\\\":{\\\"kind\\\":\\\"WRITE\\\",\\\"author\\\":\\\"Z-J70-000-001\\\",\\\"review\\\":{\\\"statement\\\":\\\"{\\\\\\\"contentHash\\\\\\\":\\\\\\\"510CC0WJLFVN4PHK3YNQJX56YJFB5VYJMKXPNHLC4BWYT79T6Z7D34LXR4BMYXHCSVQJSW09ZRKQJ4ZVZFVFQXKWC377JP6P96J829CD\\\\\\\",\\\\\\\"reviewer\\\\\\\":\\\\\\\"Z-J70-000-005\\\\\\\",\\\\\\\"decision\\\\\\\":\\\\\\\"ACCEPT\\\\\\\"}\\\",\\\"signature\\\":{\\\"key\\\":\\\"Z-J70-000-00D\\\",\\\"value\\\":\\\"Tq8wNc2vHd…\\\"}}}}\", \"signature\": {\"key\": \"Z-J70-000-00F\", \"value\": \"9hR2Km5xBt…\"}}]}}"
+  "type": "Item",
+  "json": "{\"hashKey\": \"00000000000000000ZJ70000000/data/00000000000000000ZJ70000007\", \"sortKey\": \"2026-12-04T09:15:30Z/10000000000000000ZJ7000000200000000000000000000000CR7\", \"value\": {\"id\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"objectId\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"submission\": \"{\\\"__typename\\\":\\\"Object\\\",\\\"id\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"objectId\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"predecessors\\\":[],\\\"sequence\\\":\\\"Z-J70-000-007\\\",\\\"securityContext\\\":\\\"Z-J70-000-006\\\",\\\"author\\\":\\\"Z-J70-000-001\\\",\\\"actor\\\":\\\"Z-J70-000-004\\\",\\\"sortKey\\\":\\\"2026-12-04T09:15:30Z\\\",\\\"signedAt\\\":\\\"2026-12-04T09:15:30.112Z\\\",\\\"contentType\\\":\\\"application/json\\\",\\\"payload\\\":\\\"{\\\\\\\"schema\\\\\\\":\\\\\\\"Z-J70-000-00B\\\\\\\",\\\\\\\"text\\\\\\\":\\\\\\\"Hi Bob, are you free at 3?\\\\\\\"}\\\"}\", \"signature\": {\"key\": \"Z-J70-000-008\", \"value\": \"Lk3fWq9pZr…\"}}, \"metadata\": {\"nodeId\": \"Z-J70-000-002\", \"notarisations\": [{\"statement\": \"{\\\"notary\\\":\\\"Z-J70-000-002\\\",\\\"domain\\\":\\\"Z-J70-000-000\\\",\\\"time\\\":\\\"2026-12-04T09:15:31.204Z\\\",\\\"id\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"objectId\\\":\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\",\\\"admitted\\\":{\\\"kind\\\":\\\"WRITE\\\",\\\"author\\\":\\\"Z-J70-000-001\\\",\\\"review\\\":{\\\"statement\\\":\\\"{\\\\\\\"id\\\\\\\":\\\\\\\"10000000000000000ZJ7000000200000000000000000000000CR7\\\\\\\",\\\\\\\"reviewer\\\\\\\":\\\\\\\"Z-J70-000-005\\\\\\\",\\\\\\\"decision\\\\\\\":\\\\\\\"ACCEPT\\\\\\\"}\\\",\\\"signature\\\":{\\\"key\\\":\\\"Z-J70-000-00D\\\",\\\"value\\\":\\\"Tq8wNc2vHd…\\\"}}}}\", \"signature\": {\"key\": \"Z-J70-000-00F\", \"value\": \"9hR2Km5xBt…\"}}]}}"
  },
  {
   "type": "Payload",
@@ -41,11 +49,11 @@
  },
  {
   "type": "Domain",
-  "json": "{\"id\": \"Z-J70-000-000\", \"name\": \"Alice's household\", \"blocks\": [\"0000000000000000ZJ70000\"], \"rootSecurityContext\": \"Z-J70-000-003\", \"endpoints\": [{\"url\": \"https://aa.example/bruce-db\", \"serves\": [\"PULL\", \"SUBMIT\", \"DOSSIER\"]}]}"
+  "json": "{\"id\": \"Z-J70-000-000\", \"name\": \"Alice's household\", \"blocks\": [\"0000000000000000ZJ70000\"], \"rootSecurityContext\": \"Z-J70-000-003\", \"publicSecurityContext\": \"Z-J70-000-00R\", \"directorySecurityContext\": \"Z-J70-000-010\", \"nodesSecurityContext\": \"Z-J70-000-011\", \"subBlocks\": \"Z-J70-000-00S\", \"subBlockProposals\": \"Z-J70-000-00T\", \"endpoints\": [{\"url\": \"https://aa.example/bruce-db\", \"serves\": [\"PULL\", \"SUBMIT\"]}]}"
  },
  {
   "type": "Principal",
-  "json": "{\"id\": \"Z-J70-000-001\", \"domain\": \"Z-J70-000-000\", \"type\": \"USER\", \"name\": \"Alice\"}"
+  "json": "{\"id\": \"Z-J70-000-001\", \"domain\": \"Z-J70-000-000\", \"type\": \"USER\", \"securityContext\": \"Z-J70-000-00V\"}"
  },
  {
   "type": "Device",
@@ -64,20 +72,28 @@
   "json": "{\"subject\": \"Z-J70-000-001\", \"actor\": \"Z-J70-000-002\", \"permissions\": [\"READ\", \"WRITE\"], \"securityContexts\": []}"
  },
  {
-  "type": "SecurityContext",
-  "json": "{\"id\": \"Z-J70-000-003\", \"domain\": \"Z-J70-000-000\", \"name\": \"Root\", \"cipherSuite\": \"1-000-002-001\", \"encrypted\": false}"
+  "type": "Principal",
+  "json": "{\"id\": \"Z-J70-000-00Y\", \"domain\": \"Z-J70-000-000\", \"type\": \"AUTHORITY\", \"description\": \"Treasury\", \"securityContext\": \"Z-J70-000-00X\"}"
+ },
+ {
+  "type": "Delegation",
+  "json": "{\"subject\": \"Z-J70-000-00Y\", \"actor\": \"Z-J70-000-001\", \"permissions\": [\"WRITE\"], \"securityContexts\": [\"Z-J70-000-00Z\"]}"
  },
  {
   "type": "SecurityContext",
-  "json": "{\"id\": \"Z-J70-000-006\", \"domain\": \"Z-J70-000-000\", \"name\": \"Chat with Bob\", \"cipherSuite\": \"1-000-002-001\", \"encrypted\": false}"
+  "json": "{\"id\": \"Z-J70-000-003\", \"domain\": \"Z-J70-000-000\", \"name\": \"Root\", \"cipherSuite\": \"1-000-002-001\", \"encrypted\": false, \"conflictResolution\": \"SETTLE\", \"handlesExceptions\": true, \"domainExceptions\": \"Z-J70-000-00S\"}"
  },
  {
   "type": "SecurityContext",
-  "json": "{\"id\": \"Z-J70-000-00M\", \"domain\": \"Z-J70-000-000\", \"name\": \"Oversight\", \"cipherSuite\": \"1-000-002-003\", \"encrypted\": true, \"period\": \"P1M\", \"rotation\": \"P1Y\"}"
+  "json": "{\"id\": \"Z-J70-000-006\", \"domain\": \"Z-J70-000-000\", \"name\": \"Chat with Bob\", \"cipherSuite\": \"1-000-002-001\", \"encrypted\": false, \"conflictResolution\": \"SETTLE\", \"parent\": \"Z-J70-000-00V\", \"handlesExceptions\": false, \"exceptionsParent\": \"Z-J70-000-003\"}"
  },
  {
-  "type": "KeyPeriod",
-  "json": "{\"securityContext\": \"Z-J70-000-00M\", \"period\": 1, \"start\": \"2026-11-01T00:00:00Z\", \"chain\": 1}"
+  "type": "SecurityContext",
+  "json": "{\"id\": \"Z-J70-000-00M\", \"domain\": \"Z-J70-000-000\", \"name\": \"Oversight\", \"cipherSuite\": \"1-000-002-003\", \"encrypted\": true, \"rotation\": \"P1Y\", \"conflictResolution\": \"SETTLE\", \"parent\": \"Z-J70-000-003\", \"handlesExceptions\": false, \"exceptionsParent\": \"Z-J70-000-003\"}"
+ },
+ {
+  "type": "SCKey",
+  "json": "{\"securityContext\": \"Z-J70-000-00M\", \"number\": 1}"
  },
  {
   "type": "Membership",
@@ -88,8 +104,12 @@
   "json": "{\"securityContext\": \"Z-J70-000-006\", \"member\": \"Z-J70-000-00M\", \"memberKind\": \"SECURITY_CONTEXT\", \"permissions\": [\"READ\"], \"status\": \"ACTIVE\"}"
  },
  {
+  "type": "IndexEntry",
+  "json": "{\"indexed\": \"80000000000000000ZJ700000060000000000000000ZJ7000000M\", \"objectId\": \"80000000000000000ZJ700000060000000000000000ZJ7000000M\", \"payload\": \"{\\\"securityContext\\\":\\\"Z-J70-000-006\\\",\\\"member\\\":\\\"Z-J70-000-00M\\\",\\\"memberKind\\\":\\\"SECURITY_CONTEXT\\\",\\\"permissions\\\":[\\\"READ\\\"],\\\"status\\\":\\\"ACTIVE\\\"}\"}"
+ },
+ {
   "type": "SecurityContextMemberKey",
-  "json": "{\"securityContext\": \"Z-J70-000-00M\", \"member\": \"Z-J70-000-001\", \"wrappingKey\": \"Z-J70-000-00Q\", \"period\": 1, \"wrapped\": \"Yk2pFh6tNb…\"}"
+  "json": "{\"securityContext\": \"Z-J70-000-00M\", \"member\": \"Z-J70-000-001\", \"wrappingKey\": \"Z-J70-000-00Q\", \"scKey\": 1, \"wrapped\": \"Yk2pFh6tNb…\"}"
  },
  {
   "type": "Policy",
@@ -101,11 +121,23 @@
  },
  {
   "type": "CipherSuite",
-  "json": "{\"id\": \"1-000-002-001\", \"name\": \"Suite 1\", \"contentHashType\": 5, \"signatureScheme\": \"Ed25519 (RFC 8032)\", \"keyWrapping\": \"X25519 with HPKE base mode, HKDF-SHA-512, ChaCha20-Poly1305 (RFC 9180)\", \"recordCipher\": \"XChaCha20-Poly1305\", \"chainDerivation\": \"HKDF-SHA-512\", \"tagFamily\": \"Poly1305, one-time\", \"poolBytesPerTag\": 32, \"shardingField\": \"GF(2^8), points 1 to 255\"}"
+  "json": "{\"id\": \"1-000-002-001\", \"name\": \"Suite 1\", \"signatureScheme\": \"Ed25519 (RFC 8032)\", \"keyWrapping\": \"X25519 with HPKE base mode, HKDF-SHA-512, ChaCha20-Poly1305 (RFC 9180)\", \"recordCipher\": \"XChaCha20-Poly1305\", \"chainDerivation\": \"HKDF-SHA-512\", \"tagFamily\": \"Poly1305, one-time\", \"poolBytesPerTag\": 32, \"shardingField\": \"GF(2^8), points 1 to 255\"}"
  },
  {
   "type": "Node",
-  "json": "{\"domain\": \"Z-J70-000-000\", \"principal\": \"Z-J70-000-002\", \"subBlock\": \"0000000000000000ZJ70000\", \"generation\": 1, \"endpoints\": [{\"url\": \"https://aa.example/bruce-db\", \"serves\": [\"PULL\", \"SUBMIT\"]}]}"
+  "json": "{\"domain\": \"Z-J70-000-000\", \"principal\": \"Z-J70-000-002\", \"generation\": 1, \"endpoints\": [{\"url\": \"https://aa.example/bruce-db\", \"serves\": [\"PULL\", \"SUBMIT\"]}]}"
+ },
+ {
+  "type": "SubBlockGrant",
+  "json": "{\"node\": \"Z-J70-000-002\", \"subBlock\": \"0000000000000000ZJ7001\", \"status\": \"GRANTED\"}"
+ },
+ {
+  "type": "SubBlockRequest",
+  "json": "{\"node\": \"Z-J70-000-00V\"}"
+ },
+ {
+  "type": "IdMark",
+  "json": "{\"node\": \"Z-J70-000-002\", \"block\": \"0000000000000000ZJ70000\", \"reservedTo\": \"Z-J70-000-140\"}"
  },
  {
   "type": "Peering",
@@ -117,7 +149,43 @@
  },
  {
   "type": "Descriptor",
-  "json": "{\"securityContext\": \"Z-J70-000-006\", \"sequenceType\": \"APPLICATION\", \"dataSetType\": \"ORDERED_LIST\", \"identification\": \"MADE\", \"conflictResolution\": \"ORDERED\", \"application\": {\"contentType\": \"application/json\", \"bytes\": \"{\\\"about\\\":\\\"chat\\\",\\\"schema\\\":\\\"Z-J70-000-00B\\\"}\"}}"
+  "json": "{\"securityContext\": \"Z-J70-000-006\", \"sequenceType\": \"APPLICATION\", \"dataSetType\": \"ORDERED_LIST\", \"application\": {\"contentType\": \"application/json\", \"bytes\": \"{\\\"about\\\":\\\"chat\\\",\\\"schema\\\":\\\"Z-J70-000-00B\\\"}\"}}"
+ },
+ {
+  "type": "Export",
+  "json": "{\"principal\": \"ZM-XZ2-3N2-C00-000-000-000-000-002\", \"peer\": \"Z-J70-000-000\", \"allowed\": true}"
+ },
+ {
+  "type": "LocalException",
+  "json": "{\"refused\": \"10000000000000000ZJ7000000200000000000000000000000CR7\", \"code\": \"SC_KEY_REPLACED\", \"words\": \"SC Key 1 has been replaced by 2\", \"state\": \"WAITING\"}"
+ },
+ {
+  "type": "Attestation",
+  "json": "{\"subject\": \"Z-J70-000-001\", \"label\": \"public\", \"claims\": [{\"name\": \"1-000-005-000\", \"value\": \"Alice\"}, {\"name\": \"1-000-005-00B\", \"value\": \"alice@aa.example\"}], \"documents\": [], \"attachments\": [], \"basis\": []}"
+ },
+ {
+  "type": "Attestation",
+  "json": "{\"subject\": \"Z-J70-000-001\", \"label\": \"family\", \"claims\": [{\"name\": \"1-000-005-001\", \"value\": \"Ali\"}, {\"name\": \"1-000-005-00C\", \"value\": \"+447700900123\"}], \"documents\": [], \"attachments\": [], \"basis\": []}"
+ },
+ {
+  "type": "Attestation",
+  "json": "{\"subject\": \"Z-J70-000-001\", \"label\": \"identity check, over 18\", \"claims\": [{\"name\": \"1-000-005-007\", \"value\": \"18\"}], \"policy\": \"1-000-001-007\", \"documents\": [{\"policy\": \"1-000-004-001\", \"jurisdiction\": {\"system\": \"ICAO_9303\", \"value\": \"GBR\"}, \"authority\": \"HMPO\", \"validFrom\": \"2022-03-01\", \"validUntil\": \"2032-03-01\"}, {\"policy\": \"1-000-004-002\", \"jurisdiction\": {\"system\": \"ISO_3166_1_ALPHA_2\", \"value\": \"GB\"}, \"authority\": \"DVLA\", \"validFrom\": \"2021-06-15\", \"validUntil\": \"2031-06-14\"}], \"attachments\": [], \"basis\": [], \"status\": {\"list\": \"Z-K00-000-006\", \"policy\": \"1-000-001-00C\"}}"
+ },
+ {
+  "type": "Attestation",
+  "json": "{\"subject\": \"Z-J70-000-001\", \"label\": \"identity check, passport\", \"claims\": [{\"name\": \"1-000-005-00F\", \"value\": \"123456789\"}, {\"name\": \"1-000-005-004\", \"value\": \"EXAMPLE\"}, {\"name\": \"1-000-005-003\", \"value\": \"ALICE\"}, {\"name\": \"1-000-005-008\", \"value\": \"GBR\", \"system\": \"ICAO_9303\"}, {\"name\": \"1-000-005-005\", \"value\": \"1990-01-31\"}], \"policy\": \"1-000-001-008\", \"documents\": [{\"policy\": \"1-000-004-001\", \"jurisdiction\": {\"system\": \"ICAO_9303\", \"value\": \"GBR\"}, \"authority\": \"HMPO\", \"validFrom\": \"2022-03-01\", \"validUntil\": \"2032-03-01\"}], \"attachments\": [{\"blob\": \"Z-J70-000-00W\", \"contentType\": \"image/jpeg\", \"sha256\": \"DvisRHfpvR4pPU4RBafyYvW+v3n3hlTpMn/je9o5FWo=\", \"description\": \"The photograph page\"}], \"basis\": []}"
+ },
+ {
+  "type": "Attestation",
+  "json": "{\"subject\": \"Z-J70-000-001\", \"label\": \"HR\", \"claims\": [{\"name\": \"1-000-005-002\", \"value\": \"Example, Alice\"}, {\"name\": \"1-000-005-00J\", \"value\": \"10243636\"}], \"policy\": \"1-000-001-00F\", \"documents\": [], \"attachments\": [], \"basis\": []}"
+ },
+ {
+  "type": "Attestation",
+  "json": "{\"subject\": \"Z-J70-000-001\", \"label\": \"FX execution\", \"claims\": [{\"name\": \"1-000-005-00K\", \"value\": \"Execute foreign exchange trades with BB\"}], \"policy\": \"1-000-001-00G\", \"documents\": [], \"attachments\": [], \"basis\": [], \"notValidAfter\": \"2027-12-31\"}"
+ },
+ {
+  "type": "Revocation",
+  "json": "{\"list\": \"Z-K00-000-006\", \"attestation\": \"Z-K00-010-000\", \"reason\": \"Issued in error\"}"
  },
  {
   "type": "Allocation",

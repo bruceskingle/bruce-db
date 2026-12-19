@@ -19,10 +19,10 @@ use ciborium::Value;
 use coset::{CborSerializable, CoseEncrypt0, CoseEncrypt0Builder, HeaderBuilder, TaggedCborSerializable, iana};
 use zeroize::Zeroizing;
 
-use crate::file::write_atomically;
+use crate::files::write_atomically;
 use crate::record::{Ed25519Signer, SUITE_1, Signer};
 use crate::records::{KeyUse, Signature};
-use crate::scalars::{PublicKey, SignedText};
+use crate::scalars::PublicKey;
 
 /// The magic value a Key Store file starts its header with.
 const MAGIC: &str = "bruce-db key store";
@@ -284,9 +284,9 @@ impl Signer for StoreSigner<'_> {
         &self.key
     }
 
-    fn sign(&self, text: &SignedText) -> anyhow::Result<Signature> {
+    fn sign(&self, bytes: &[u8]) -> anyhow::Result<Signature> {
         let entry = self.store.entry(&self.key)?;
-        Ed25519Signer::from_seed(entry.key, &entry.seed).sign(text)
+        Ed25519Signer::from_seed(entry.key, &entry.seed).sign(bytes)
     }
 
     fn public_key(&self) -> Vec<PublicKey> {
@@ -487,7 +487,7 @@ mod tests {
         let mut store = PassphraseKeyStore::create(&path, "correct horse", Argon2Costs::FOR_TESTS).unwrap();
         let info = store.generate(KEY, PRINCIPAL, Some(DEVICE)).unwrap();
         let text = compose(&serde_json::json!({"hello": "world"})).unwrap();
-        let signature = store.signer(&KEY).unwrap().sign(&text).unwrap();
+        let signature = store.signer(&KEY).unwrap().sign(text.as_bytes()).unwrap();
         drop(store);
 
         let mut store = PassphraseKeyStore::open(&path).unwrap();
@@ -496,7 +496,7 @@ mod tests {
         store.unlock("correct horse").unwrap();
         assert_eq!(store.keys().unwrap(), vec![info.clone()]);
         assert_eq!(
-            store.signer(&KEY).unwrap().sign(&text).unwrap(),
+            store.signer(&KEY).unwrap().sign(text.as_bytes()).unwrap(),
             signature,
             "Ed25519 is deterministic"
         );

@@ -17,7 +17,7 @@ It does not specify the checks a Trusted Node makes when a record arrives under 
 [perimeters.md](perimeters.md) Section 4.2; the Wegman-Carter authentication, the Sharding and the keys of a shared
 Security Context, which are for the Protection document; or the feed, Lanes and Cursors by which records are pulled,
 which are [replication.md](replication.md)'s. It supersedes Sections 2.6, 11.7 and 12 of
-[foundations.md](foundations.md). The worked example is [example-chat.md](example-chat.md), whose Peering between
+foundations.md. The worked example is [example-chat.md](example-chat.md), whose Peering between
 Alice's Domain AA and Bob's Domain BB is referred to throughout.
 
 ### 1.2. Conventions
@@ -82,13 +82,13 @@ SC and BB's record sends it, and then with a third Notarisation (records.md Sect
 ### 3.1. Cards
 
 Two Domains start with Cards. A Card is what one person gives another in order to be known to them: a Principal's record
-and current Keys, its self-issued display name, and its Domain's record with the Domain's ID, its Blocks and its public
-endpoints. All of it is public in the cryptographic sense, and all of it is self-certifying by its signatures. What no
-signature can certify is that the Card belongs to the human it names, which is settled as every
-end-to-end system settles it: by the channel it came through, or by comparing a fingerprint of the Principal's ID, shown
-as a picture drawn from it on both screens. Cards are exchanged by any means: a file by email, or phone to phone, one
-showing a QR code the other scans. A QR code carries the endpoint, the ID and a one-time token, and the phone fetches
-the rest, the whole Card being too large to scan comfortably.
+and current Keys, its DirectoryInfo for its Domain (domains.md Section 3.6), and its Domain's record with the Domain's
+ID, its Blocks and its public endpoints. All of it is public in the cryptographic sense, and all of it is
+self-certifying by its signatures. What no signature can certify is that the Card belongs to the human it names, which
+is settled as every end-to-end system settles it: by the channel it came through, or by comparing a fingerprint of the
+Principal's ID, shown as a picture drawn from it on both screens. Cards are exchanged by any means: a file by email, or
+phone to phone, one showing a QR code the other scans. A QR code carries the endpoint, the ID and a one-time token, and
+the phone fetches the rest, the whole Card being too large to scan comfortably.
 
 A Card MAY be protected by a passphrase, passed independently, which also encrypts it as a Key Store's passphrase does.
 Public does not mean desirable for everyone to know: the passphrase keeps the Card from uninterested third parties in
@@ -137,12 +137,12 @@ The other Domain's Principals are verified by their signatures, against Keys whi
 sends each peer the **public records** of every Principal it exports to that peer (Section 7.1), and of its Trusted
 Nodes' Principals, which it always exports: the Principal's record; its Keys, signing and wrapping, as they are written,
 rolled and retired; its Devices; the Delegations it has granted, since its installations sign as Actor for it; and its
-public profile, such as its name and how to reach it. They are kept in the Domain's Public SC (domains.md Section 4.9),
-which a peer follows as one SC, with a Lane for each of the sending Domain's Trusted Nodes whatever the number of
-Principals, and of which the sending Nodes serve it only the records of Principals exported to it, and of their own
-Principals. Its Memberships are not among them, since they would show where a Chinese Wall runs. Nothing private
-travels, and no wrapped SC Key: a wrap for a Foreign Member is a record of the SC it opens, written by that SC's Admins,
-and goes where that SC goes (protection.md Section 6.4).
+DirectoryInfo for its Domain, such as its name and how to reach it (domains.md Section 3.6). They are kept in the
+Domain's Public SC (domains.md Section 4.9), which a peer follows as one SC, with a Lane for each of the sending
+Domain's Trusted Nodes whatever the number of Principals, and of which the sending Nodes serve it only the records of
+Principals exported to it, and of their own Principals. Its Memberships are not among them, since they would show where
+a Chinese Wall runs. Nothing private travels, and no wrapped SC Key: a wrap for a Foreign Member is a record of the SC
+it opens, written by that SC's Admins, and goes where that SC goes (protection.md Section 6.4).
 
 The receiving Domain admits the public records at Transfer, as it does the Peering Security Context's, and keeps them
 under the hash key of the Domain they belong to (records.md Section 8). A Key rolled reaches the peer by Replication as
@@ -231,7 +231,7 @@ to a peer as the most specific of three statements of its Domain says:
 Deciding is therefore at most three lookups, each of records every Trusted Node holds, whatever the number of Principals
 or peers.
 
-A Domain enforces its own decision. A Client talks only to its own Domain's Trusted Nodes (domains.md Rule 7), so a
+A Domain enforces its own decision. A Client talks only to its own Domain's Trusted Nodes (domains.md Rule 6), so a
 Principal's writes leave its Domain only through its Domain's Perimeter, and a peer's records reach it only from there
 (Section 7.2); a Trusted Node neither sends a Principal's writes to a peer, nor serves it the peer's records, unless the
 Principal is exported to that peer. The peer learns the decision from what crosses: an exported Principal's public

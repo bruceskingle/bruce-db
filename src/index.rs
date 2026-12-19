@@ -9,7 +9,7 @@
 use bruce_graphql::bruce_id::BruceId;
 
 /// The indexes' well-known IDs, in the order of [`Index::ALL`], as constants, so that a mistyped one stops the build.
-const ID: [BruceId; 15] = [
+const ID: [BruceId; 17] = [
     BruceId::from_literal("1-000-003-000"),
     BruceId::from_literal("1-000-003-001"),
     BruceId::from_literal("1-000-003-002"),
@@ -25,6 +25,8 @@ const ID: [BruceId; 15] = [
     BruceId::from_literal("1-000-003-00C"),
     BruceId::from_literal("1-000-003-00D"),
     BruceId::from_literal("1-000-003-00F"),
+    BruceId::from_literal("1-000-003-00G"),
+    BruceId::from_literal("1-000-003-00H"),
 ];
 
 /// The kinds of index, each with its well-known ID, the hash key Kind its records are stored under, and what owns it.
@@ -32,17 +34,18 @@ const ID: [BruceId; 15] = [
 pub enum Index {
     /// The Domain's record, at sort key `-`, owned by the Root SC.
     DomainRecord,
-    /// The Domain's SCs, by the SC's ID, owned by the Root SC.
+    /// The Domain's SCs, by the SC's ID, owned by the Directory SC.
     DomainSecurityContexts,
-    /// The Domain's Principals, by the Principal's ID, owned by the Root SC.
+    /// The Domain's Principals, by the Principal's ID, owned by the Directory SC.
     DomainPrincipals,
-    /// The Domain's Nodes, by the Node's Principal, owned by the Root SC.
+    /// The Domain's Nodes, by the Node's Principal, owned by the Directory SC.
     DomainNodes,
-    /// The Domain's Bindings, by the Binding's ID, owned by the Root SC.
+    /// The Domain's Bindings, by the Binding's ID, owned by the Directory SC.
     DomainBindings,
-    /// The Domain's Peerings, by the peer Domain's ID, owned by the Root SC.
+    /// The Domain's Peerings, by the peer Domain's ID, owned by the Directory SC.
     DomainPeerings,
-    /// The Foreign Principals the Domain follows, by the Principal's ID, owned by the Root SC.
+    /// The Principals of other Domains whose public records the Domain holds, by the Principal's ID, owned by the
+    /// Directory SC.
     ForeignPrincipals,
     /// An SC's record, at sort key `-`, owned by the SC.
     SecurityContextRecord,
@@ -54,17 +57,24 @@ pub enum Index {
     SecurityContextSequences,
     /// An SC's destruction Log, by the period, owned by the SC.
     DestructionLog,
-    /// A Principal's record at sort key `-`, and its Keys and Devices by their IDs, owned by the Principal.
+    /// A Principal's public records, in the Public SC: its record at sort key `-`, and its Keys and Devices by their
+    /// IDs, owned by the Principal (domains.md Section 3.3).
     PrincipalRecord,
     /// A Principal's Memberships, the reverse entries, by the SC's ID, owned by the Principal.
     PrincipalMemberships,
     /// A Principal's Delegations, by the Actor's ID, owned by the Principal.
     PrincipalDelegations,
+    /// An SC's directory, its Attestations themselves, by the IDs of the Principal each is about and of its issuer, and
+    /// the issuer's label, owned by the SC (domains.md Section 3.6).
+    SecurityContextDirectory,
+    /// A Node's high-water marks of the IDs it issues, by the Prefix of the Block each is of, in the Node's own SC,
+    /// owned by the Node (bruce-id.md Section 8).
+    NodeIdMarks,
 }
 
 impl Index {
     /// Every kind of index, in the order of their IDs.
-    pub const ALL: [Index; 15] = [
+    pub const ALL: [Index; 17] = [
         Index::DomainRecord,
         Index::DomainSecurityContexts,
         Index::DomainPrincipals,
@@ -80,6 +90,8 @@ impl Index {
         Index::PrincipalRecord,
         Index::PrincipalMemberships,
         Index::PrincipalDelegations,
+        Index::SecurityContextDirectory,
+        Index::NodeIdMarks,
     ];
 
     /// The well-known ID of this kind of index.
@@ -100,14 +112,19 @@ impl Index {
             Index::PrincipalRecord => ID[12],
             Index::PrincipalMemberships => ID[13],
             Index::PrincipalDelegations => ID[14],
+            Index::SecurityContextDirectory => ID[15],
+            Index::NodeIdMarks => ID[16],
         }
     }
 
     /// The hash key Kind its records are stored under (records.md Section 8): `principal` for a Principal's own
-    /// indexes, and `security` for the Domain's and the SCs'.
+    /// indexes, `directory` for an SC's directory, and `security` for the Domain's and the SCs' others.
     pub const fn kind(self) -> &'static str {
         match self {
-            Index::PrincipalRecord | Index::PrincipalMemberships | Index::PrincipalDelegations => "principal",
+            Index::PrincipalRecord | Index::PrincipalMemberships | Index::PrincipalDelegations | Index::NodeIdMarks => {
+                "principal"
+            }
+            Index::SecurityContextDirectory => "directory",
             _ => "security",
         }
     }
@@ -121,15 +138,17 @@ impl Index {
             Index::DomainNodes => "The Domain's Nodes",
             Index::DomainBindings => "The Domain's Bindings",
             Index::DomainPeerings => "The Domain's Peerings",
-            Index::ForeignPrincipals => "Foreign Principals followed",
+            Index::ForeignPrincipals => "Foreign Principals",
             Index::SecurityContextRecord => "The SC's record",
             Index::SecurityContextMemberKeys => "The SC's member keys",
             Index::SecurityContextMemberships => "The SC's Memberships",
             Index::SecurityContextSequences => "The SC's Sequences",
             Index::DestructionLog => "The SC's destruction Log",
-            Index::PrincipalRecord => "The Principal's record and Keys",
+            Index::PrincipalRecord => "The Principal's public records",
             Index::PrincipalMemberships => "The Principal's Memberships",
             Index::PrincipalDelegations => "The Principal's Delegations",
+            Index::SecurityContextDirectory => "The SC's directory",
+            Index::NodeIdMarks => "The Node's ID marks",
         }
     }
 
@@ -141,15 +160,15 @@ impl Index {
     /// The index and owner a Sequence ID names, if it is one of bruce-db's indexes.
     pub fn of_sequence(sequence: &BruceId) -> Option<(Index, BruceId)> {
         let (first, second) = sequence.compound()?;
-        Some((Index::from_id(&BruceId::Base(second))?, BruceId::Base(first)))
+        Some((Index::from_id(&BruceId::new_base(second))?, BruceId::new_base(first)))
     }
 
     /// The Sequence ID of this index of the owner given, an SC's or a Principal's ID, which must be a Base ID.
     pub fn sequence(self, owner: &BruceId) -> anyhow::Result<BruceId> {
-        let (Some(first), Some(second)) = (owner.base_id(), self.id().base_id()) else {
+        let (Some(first), Some(second)) = (owner.as_base(), self.id().as_base()) else {
             anyhow::bail!("{owner} is not a Base ID, so it owns no index");
         };
-        Ok(BruceId::Compound { first, second })
+        Ok(BruceId::new_compound(first, second))
     }
 }
 
@@ -162,10 +181,10 @@ mod tests {
         let ids: std::collections::HashSet<BruceId> = Index::ALL.iter().map(|index| index.id()).collect();
         assert_eq!(ids.len(), Index::ALL.len());
         let sc = BruceId::from_literal("Z-J70-000-002");
-        let BruceId::Compound { first, second } = Index::SecurityContextMemberships.sequence(&sc).unwrap() else {
+        let Some((first, second)) = Index::SecurityContextMemberships.sequence(&sc).unwrap().compound() else {
             panic!("an index is named by a Compound ID");
         };
-        assert_eq!(BruceId::Base(first), sc);
-        assert_eq!(BruceId::Base(second), Index::SecurityContextMemberships.id());
+        assert_eq!(BruceId::new_base(first), sc);
+        assert_eq!(BruceId::new_base(second), Index::SecurityContextMemberships.id());
     }
 }

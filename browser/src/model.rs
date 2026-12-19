@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use bruce_db::bruce_id::BruceId;
+use bruce_db::directory::{self, Standing, Verification};
 use bruce_db::index::Index;
 use bruce_db::record::{KeyMap, check, read};
-use bruce_db::records::{NotaryStatement, StoredRecord, Submission};
-use bruce_db::storage::{FileStorage, Flow};
+use bruce_db::records::{Item, NotaryStatement, Record};
+use bruce_db::scalars::Date;
+use bruce_db::storage::{FileStorage, Flow, ROOT};
 
 /// A store, as the browser shows it.
 pub struct Model {
@@ -34,7 +36,7 @@ pub struct SequenceView {
 /// One record.
 pub struct RecordView {
     pub sort_key: String,
-    /// A line for the list: the Author and the Version Time.
+    /// A line for the list: the kind of record, its Author and its signing time.
     pub summary: String,
     /// The record's fields, each a name and its value.
     pub fields: Vec<(String, String)>,
@@ -44,6 +46,8 @@ pub struct RecordView {
     pub notarisations: Vec<Vec<(String, String)>>,
     /// Whether the record checks, or why not.
     pub check: Result<(), String>,
+    /// For an Attestation, what it says and what a verifier finds of it, as names and values.
+    pub attestation: Vec<(String, String)>,
 }
 
 /// An ID in its Short form, as people read IDs, where it has one.
@@ -59,10 +63,13 @@ fn describe_sequence(sequence: &BruceId) -> String {
     }
 }
 
-/// The directory of Domains a path names: a trial's `store/` within it, or the path itself.
+/// The directory of Domains a path names: a trial's `bruce-db/` within it, or the `store/` of a trial made before it
+/// was named so, or the path itself.
 fn store_root(path: &Path) -> PathBuf {
-    let store = path.join("store");
-    if store.is_dir() { store } else { path.to_path_buf() }
+    [path.join(ROOT), path.join("store")]
+        .into_iter()
+        .find(|root| root.is_dir())
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 impl Model {
@@ -74,7 +81,7 @@ impl Model {
             anyhow::bail!("{} holds no Domain's store", root.display());
         };
         let storage = FileStorage::open(&root, domain)?;
-        let mut all: Vec<(String, Vec<StoredRecord>)> = Vec::new();
+        let mut all: Vec<(String, Vec<Item>)> = Vec::new();
         for hash_key in storage.hash_keys()? {
             let mut records = Vec::new();
             storage.query(&hash_key, "".."\u{10FFFF}", &mut |record| {
@@ -99,7 +106,10 @@ impl Model {
                 kind: kind.to_string(),
                 title,
                 hash_key: hash_key.clone(),
-                records: records.iter().map(|record| record_view(record, &keys)).collect(),
+                records: records
+                    .iter()
+                    .map(|record| record_view(record, &keys, &storage))
+                    .collect(),
             });
         }
         sequences.sort_by(|a, b| (&a.kind, &a.title).cmp(&(&b.kind, &b.title)));
@@ -112,41 +122,150 @@ impl Model {
     }
 }
 
+/// An Attestation, as names and values: what it says, then what verifying it today finds, and its standing on its
+/// issuer's revocation list where this store holds the list, since a list it does not hold says nothing by an absence.
+fn attestation_view(record: &Item, keys: &KeyMap, storage: &FileStorage) -> Vec<(String, String)> {
+    let Ok((object, attestation)) = directory::read_attestation(record) else {
+        return Vec::new();
+    };
+    let mut fields = directory::describe(&attestation);
+    let today = Date::today();
+    let verdict = match directory::verify(record, keys, today) {
+        Ok(Verification::Checked(verified)) => {
+            let mut notes = vec!["verified, by Keys this store holds".to_string()];
+            if let Some(actor) = verified.actor {
+                notes.push(format!("signed in its issuer's name by {}", short(&actor)));
+            }
+            if !verified.basis.is_empty() {
+                let unknown = verified
+                    .basis
+                    .iter()
+                    .filter(|basis| matches!(basis, Verification::Unknown { .. }))
+                    .count();
+                notes.push(match unknown {
+                    0 => format!("its basis of {} verified too", verified.basis.len()),
+                    _ => format!(
+                        "{unknown} of its basis of {} signed by Keys this store does not hold",
+                        verified.basis.len()
+                    ),
+                });
+            }
+            if verified.lapsed {
+                notes.push("past the date its issuer gave".to_string());
+            }
+            if !verified.expired_documents.is_empty() {
+                notes.push(format!(
+                    "{} document(s) checked now out of date",
+                    verified.expired_documents.len()
+                ));
+            }
+            notes.join("; ")
+        }
+        Ok(Verification::Unknown { keys, .. }) => format!(
+            "cannot be checked: signed by {} Key(s) this store does not hold, {}",
+            keys.len(),
+            keys.iter().map(short).collect::<Vec<_>>().join(", ")
+        ),
+        Err(error) => format!("does not verify: {error:#}"),
+    };
+    fields.push(("Verification".to_string(), verdict));
+    if let Some(status) = attestation.status() {
+        let list = status.list();
+        let standing = (|| -> anyhow::Result<String> {
+            if storage.get_version(list)?.is_empty() {
+                return Ok("its list is not in this store".to_string());
+            }
+            let object_id = object.object_id();
+            Ok(
+                match directory::standing(
+                    &attestation,
+                    object_id,
+                    directory::revocation(storage, list, object_id)?.as_ref(),
+                ) {
+                    Standing::NoList => "no list".to_string(),
+                    Standing::Revoked { reason } => {
+                        format!("revoked{}", reason.map(|r| format!(": {r}")).unwrap_or_default())
+                    }
+                    Standing::Good => "good: not on a list its issuer maintains".to_string(),
+                    Standing::NotListed => "not listed, on a list kept best effort".to_string(),
+                    Standing::UnknownPolicy(policy) => format!(
+                        "not listed, under a Policy this browser does not know, {}",
+                        short(&policy)
+                    ),
+                },
+            )
+        })();
+        fields.push((
+            "Standing".to_string(),
+            standing.unwrap_or_else(|error| format!("unknown: {error:#}")),
+        ));
+    }
+    fields
+}
+
 /// A record, turned into text.
-fn record_view(record: &StoredRecord, keys: &KeyMap) -> RecordView {
+fn record_view(record: &Item, keys: &KeyMap, storage: &FileStorage) -> RecordView {
     let value = record.value();
     let mut fields = vec![
         ("Hash key".to_string(), record.hash_key().clone()),
         ("Sort key".to_string(), record.sort_key().clone()),
-        ("Absolute ID".to_string(), value.absolute_id().canonical()),
-        ("Object ID".to_string(), short(value.object_id())),
+        ("ID".to_string(), short(value.id())),
     ];
-    let (summary, payload) = match read::<Submission>(value.submission()) {
+    if let Some(object_id) = value.object_id() {
+        fields.push(("Object ID".to_string(), short(object_id)));
+    }
+    let pretty = |payload: &String| {
+        serde_json::from_str::<serde_json::Value>(payload)
+            .and_then(|json| serde_json::to_string_pretty(&json))
+            .unwrap_or_else(|_| payload.clone())
+    };
+    let (summary, payload) = match read::<Record>(value.submission()) {
         Ok(submission) => {
-            fields.push(("Sequence".to_string(), describe_sequence(submission.sequence())));
+            fields.push(("Kind of record".to_string(), submission.typename().to_string()));
+            if let Record::Object(object) = &submission {
+                fields.push(("Sequence".to_string(), describe_sequence(object.sequence())));
+            }
             fields.push(("Security Context".to_string(), short(submission.security_context())));
             fields.push(("Author".to_string(), short(submission.author())));
-            if let Some(actor) = submission.actor() {
-                fields.push(("Actor".to_string(), short(actor)));
-            }
-            fields.push(("Version Time".to_string(), submission.version_time().to_string()));
-            fields.push(("Content type".to_string(), submission.content_type().clone()));
-            if !submission.predecessors().is_empty() {
-                let predecessors: Vec<String> = submission.predecessors().iter().map(short).collect();
-                fields.push(("Predecessors".to_string(), predecessors.join(", ")));
-            }
-            let payload = serde_json::from_str::<serde_json::Value>(submission.payload())
-                .and_then(|json| serde_json::to_string_pretty(&json))
-                .unwrap_or_else(|_| submission.payload().clone());
+            fields.push(("Signed at".to_string(), submission.signed_at().to_string()));
+            let payload = match &submission {
+                Record::Object(object) => {
+                    if let Some(actor) = object.actor() {
+                        fields.push(("Actor".to_string(), short(actor)));
+                    }
+                    if let Some(sort_key) = object.sort_key() {
+                        fields.push(("Application's sort key".to_string(), sort_key.clone()));
+                    }
+                    fields.push(("Content type".to_string(), object.content_type().clone()));
+                    if !object.predecessors().is_empty() {
+                        let predecessors: Vec<String> = object.predecessors().iter().map(short).collect();
+                        fields.push(("Predecessors".to_string(), predecessors.join(", ")));
+                    }
+                    pretty(object.payload())
+                }
+                Record::Observation(observation) => {
+                    fields.push(("Content type".to_string(), observation.content_type().clone()));
+                    pretty(observation.payload())
+                }
+                Record::Exception(exception) => {
+                    fields.push(("Exception".to_string(), format!("{:?}", exception.kind())));
+                    fields.push(("Subject".to_string(), short(exception.subject())));
+                    serde_json::to_string_pretty(&exception).unwrap_or_default()
+                }
+            };
             (
-                format!("by {} at {}", short(submission.author()), submission.version_time()),
+                format!(
+                    "{} by {} at {}",
+                    submission.typename(),
+                    short(submission.author()),
+                    submission.signed_at()
+                ),
                 payload,
             )
         }
         Err(error) => (format!("unreadable: {error:#}"), String::new()),
     };
     fields.push(("Signed by Key".to_string(), short(value.signature().key())));
-    fields.push(("Content Hash".to_string(), record.metadata().content_hash().canonical()));
     fields.push(("Came through Node".to_string(), short(record.metadata().node_id())));
     let notarisations = record
         .metadata()
@@ -175,6 +294,11 @@ fn record_view(record: &StoredRecord, keys: &KeyMap) -> RecordView {
         payload,
         notarisations,
         check: check(record, keys).map(|_| ()).map_err(|error| format!("{error:#}")),
+        attestation: if record.hash_key().contains(&format!("/{}/", directory::KIND)) {
+            attestation_view(record, keys, storage)
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -195,4 +319,61 @@ pub fn load_or_error(path: &Path) -> Result<Model, String> {
     Model::load(path)
         .with_context(|| format!("Unable to open the store at {}", path.display()))
         .map_err(|error| format!("{error:#}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bruce_db::founding::{Founding, FoundingIds, found};
+    use bruce_db::record::{Ed25519Signer, SUITE_1};
+    use bruce_db::scalars::Time;
+
+    #[test]
+    fn a_founded_domain_shows_its_principals_names_as_attestations() {
+        let dir = std::env::temp_dir().join(format!("bruce-db-browser-model-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let first = BruceId::from_literal("Z-J70-000-000").as_base().unwrap();
+        let sub_block_first = BruceId::from_literal("Z-J70-010-000").as_base().unwrap();
+        let founding = Founding {
+            name: Some("Alice's household".to_string()),
+            block: "0000000000000000ZJ70000".to_string(),
+            first,
+            sub_block: "0000000000000000ZJ7001".to_string(),
+            sub_block_first,
+            founder_name: "Alice".to_string(),
+            device_name: "Alice's laptop".to_string(),
+            cipher_suite: SUITE_1,
+            now: Time::parse("2026-12-18T10:00:00Z").unwrap(),
+        };
+        let ids = FoundingIds::new(first, sub_block_first).unwrap();
+        let founder = Ed25519Signer::generate(ids.founder_key).unwrap();
+        let node = Ed25519Signer::generate(ids.node_key).unwrap();
+        let founded = found(&founding, &ids, &founder, &node).unwrap();
+        {
+            let storage = FileStorage::open(&dir.join(ROOT), &ids.domain).unwrap();
+            bruce_db::founding::store_founded(&storage, &founded).unwrap();
+        }
+
+        let model = Model::load(&dir).unwrap();
+        let directory = model
+            .sequences
+            .iter()
+            .find(|view| view.kind == directory::KIND)
+            .unwrap();
+        assert_eq!(directory.records.len(), 2);
+        for view in &directory.records {
+            assert!(view.check.is_ok());
+            let field = |name: &str| {
+                view.attestation
+                    .iter()
+                    .find(|(field, _)| field == name)
+                    .map(|(_, value)| value)
+            };
+            assert!(field("displayName").is_some_and(|name| name == "Alice" || name == "Alice's laptop's Node"));
+            assert!(
+                field("Verification").is_some_and(|verdict| verdict.starts_with("verified, by Keys this store holds"))
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

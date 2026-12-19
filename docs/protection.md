@@ -16,7 +16,7 @@ It ends with what a device pays for all of this.
 It does not specify the records' shapes, which are [records.md](records.md) and [record-types.md](record-types.md); who
 may read or write a Security Context, which is [domains.md](domains.md); the checks a Trusted Node makes, which are
 [perimeters.md](perimeters.md); or the Peering under which Shared Secret and relays are used, which is
-[peering.md](peering.md). It supersedes Sections 3.1, 3.6, 6.6, 8 and A.5 of [foundations.md](foundations.md).
+[peering.md](peering.md). It supersedes Sections 3.1, 3.6, 6.6, 8 and A.5 of foundations.md.
 
 ### 1.2. Conventions
 
@@ -300,7 +300,8 @@ bytes, carried with its signature beside it and never inside it (records.md Sect
 The scheme is the SC's suite's. A future suite may name a Wegman-Carter code as its signature scheme, so that
 authenticity rests on no assumption; the architecture treats it as another scheme with two differences, that it needs
 pre-shared material between every pair which verifies each other and that only a holder of that material can verify,
-so that verification is pairwise rather than public. Section 7 builds the pairwise case for hops now; the suite is
+so that verification is pairwise rather than public, and its cost grows with the square of the Nodes which verify one
+another. Section 7 builds the pairwise case for hops now; the suite is
 deferred (Section 11).
 
 ## 6. Encrypted Security Contexts
@@ -501,7 +502,9 @@ record is marked **information-theoretic** only when an unconditioned hardware s
 source can be sharded again later when one is present. Randomness MUST NOT be stretched with a cipher or a
 pseudo-random generator, which would silently downgrade the mark. A hardware source's throughput, tens of kilobytes a
 second for an inexpensive one, bounds the rate at which information-theoretic Shards can be made, which is a rate a
-household's records are well within and a cloud service's may not be.
+household's records are well within and a cloud service's may not be. A Node reaches its sources through one
+interface, so that the operating system's source, the processor's and a hardware source plug in alike, each saying
+whether it is unconditioned hardware, which decides the mark.
 
 ### 8.3. The order of operations
 

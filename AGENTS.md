@@ -3,14 +3,20 @@
 bruce-db is a Rust crate, a record store with a hash key, a sort key and a version on every record, files now and
 DynamoDB later, and replication between nodes. The design is the set of documents listed in
 [docs/index.md](docs/index.md), each on one subject, written in the style of an RFC; change the one whose subject it is
-when the design changes. [docs/design.md](docs/design.md) and [docs/foundations.md](docs/foundations.md) are the
-earlier design, kept for checking against and superseded wherever a document covers their subject: don't build from
-them, and don't change them.
+when the design changes. [docs/design.md](docs/design.md) is the earlier design, kept for checking against and
+superseded wherever a document covers its subject: don't build from it, and don't change it. foundations.md, the
+architecture which the documents replaced, was removed on 18 December 2026 and is in the history.
 
 The code in `src/` is being rebuilt to the documents on v0.5.0. The new design's modules are `records` (generated from
-the schema), `scalars`, `record` (submitting, admitting and checking a record), `index`, `founding`, `keystore` and
-`storage` (the file backend); `file.rs`, `item.rs`, `security.rs`, `backend.rs` and `key.rs` are still the earlier
-design's (0.4.0, which Bruce's Smart Home uses), and go once the new code replaces them.
+the schema, by `docs/tools/record_types.py`, which writes `graphql/records.graphql` and docs/record-types.md: change the
+schema there), `scalars`, `record` (submitting, admitting and checking a record, and the standard tie-break), `index`,
+`founding`, `keystore`, `storage` (the file backend, with the Record Index, contention and Blobs), `exceptions` (Domain
+Exceptions' IDs and state), `delegation` (Delegations, authorities, and an Actor's write in its Subject's name),
+`perimeter` (a Trusted Node's admission of a submission: checks, notarising, storing, and the Domain Exceptions it
+reports), `directory` (Attestations: claim names, document and attestation Policies, admission rules, revocation lists,
+and verifying an Attestation with the Keys the verifier holds), `lines` (a line's checksum) and `files` (writing a file
+safely); `testing` holds the tests' fixtures. The earlier design's modules, 0.4.0's, which Bruce's Smart Home uses from
+crates.io, are gone from `src/`.
 
 ## Building
 

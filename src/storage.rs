@@ -2,12 +2,18 @@
 //! Journal of an hour a file, indexed in memory until it is compacted, and each Sequence's records in files of their
 //! own, one for its records with no date and one a day for those whose sort keys start with one.
 //!
-//! A record is a [`StoredRecord`], whose sort key ends with its Absolute ID, so a store keeps every Version it is
-//! given and putting one already held changes nothing, unless it arrives with Notarisations the store has not seen,
-//! which are added to it (backends.md Sections 3.3 and 4.5). Every line ends with a checksum; a damaged line is
-//! skipped with a warning and noted, and the record is missing until a peer repairs it.
+//! A record is an [`Item`]. Putting one already held changes nothing, unless it arrives with Notarisations the store
+//! has not seen, which are added to it (backends.md Sections 3.3 and 4.5). Every line ends with a checksum; a damaged
+//! line is skipped with a warning and noted, and the record is missing until a peer repairs it.
+//!
+//! The store keeps the Record Index (records.md Section 2.7, backends.md Section 3.4), from each Object's Version ID
+//! to where its record is, as lines of their own under the Kind `id`, and leaves Observations and Exceptions out of it,
+//! whose IDs give their places. A put checks for a duplicate in the one place the record could be, and where records
+//! contend for one place, keeps the winner of the standard tie-break (records.md Section 6) and gives the loser back,
+//! for the Node to report as a Domain Exception or drop, as the SC's policy says: the store itself signs nothing.
 
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
@@ -18,31 +24,87 @@ use anyhow::{Context, anyhow, bail, ensure};
 use bruce_graphql::bruce_id::BruceId;
 use log::warn;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
-use crate::file::{restore, write_atomically};
-use crate::item::{check, crc32, seal};
-use crate::records::StoredRecord;
+use crate::files::{restore, write_atomically};
+use crate::lines::{check, crc32, seal};
+use crate::record::{index_text, read, tie_break};
+use crate::records::{Descriptor, ExceptionKind, Item, Object, Record, SequenceType};
 
 /// The version of this layout, in `format.json`: 3, the first of the new design, after the earlier design's 1 and 2.
 pub const LAYOUT: u32 = 3;
+
+/// The name of a file store's root, the directory of Domains, by convention (backends.md Section 4).
+pub const ROOT: &str = "bruce-db";
 
 /// How long compacted hours are kept for readers catching up (backends.md Section 4.2), three days as recommended.
 pub const KEEP_HOURS: time::Duration = time::Duration::days(3);
 
 /// The Journal's directory, and within it the compacted hours kept.
 const JOURNAL: &str = "journal";
+
+/// The directory of a store's Blobs (backends.md Section 5): each a file named by its ID, with its checksum beside it.
+const BLOBS: &str = "blobs";
 const KEPT: &str = "kept";
 
+/// The Kind of the Record Index's hash keys, `<Domain ID>/id/<Base ID>` (backends.md Section 3.4).
+const ID_KIND: &str = "id";
+
+/// The file holding the Observation Sequences the store knows, whose IDs, as Base IDs, are Observations' only.
+const OBSERVATION_SEQUENCES: &str = "observation-sequences.json";
+
+/// How many records [`FileStorage::query`] reads at a time, so that a query holds no more than this in memory however
+/// many records it visits (replication.md Section 2, principle 4).
+const QUERY_PAGE: usize = 256;
+
 /// What a put did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Each put returns one, so a variant holding a whole record costs nothing worth a box.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Stored {
-    /// The Version was not held, and is now.
+    /// The record was not held, and is now.
     New,
-    /// The Version was held, and the copy given brought Notarisations it did not have, which were added.
+    /// The record was held, and the copy given brought Notarisations it did not have, which were added.
     Merged,
-    /// The Version was held with every Notarisation the copy given has, so nothing changed.
+    /// The record was held with every Notarisation the copy given has, so nothing changed.
     Held,
+    /// The same submission signed again, by a randomised signature scheme, whose signature won the tie-break's last
+    /// step and replaced the copy held (records.md Section 6.1): the same content, which does not contend.
+    Resigned,
+    /// The Version names the Version held at its place as a Predecessor, and took its place: the one held is dropped,
+    /// as a Node MAY drop a Version a Version it holds names (records.md Section 6.2), and is given back.
+    Superseded { dropped: Item },
+    /// The Version held at its place names this one as a Predecessor, so this one is not stored.
+    Stale,
+    /// The Version re-encrypts the one held with its ID, naming its signing time (records.md Section 4.5), and
+    /// replaced it.
+    Reencrypted { replaced: Item },
+    /// Records contend for one place: the winner of the standard tie-break is the one stored.
+    Contended(Contest),
+    /// An Object's Version with an Indexed ID under an Observation Sequence's ID, which names only Observations
+    /// (records.md Section 2.2): not stored, for the Node to report as `VERSION_UNDER_OBSERVATION_SEQUENCE`.
+    UnderObservationSequence,
+    /// The record is an Observation Sequence's Descriptor, new to the store, and is now held, and the store already
+    /// holds at least one Version with an ID under the Sequence's ID, admitted before the Descriptor arrived: for the
+    /// Node to report as `VERSION_UNDER_OBSERVATION_SEQUENCE` (exceptions.md Section 6.1). The strays are still held,
+    /// and are read a page at a time with [`FileStorage::versions_under`] when the Exception is resolved, not gathered
+    /// here, since there may be any number of them. Given in place of what the put would otherwise give, which can only
+    /// be that the Descriptor is held.
+    Strays,
+}
+
+/// Two records which contend for one place, and the one the standard tie-break chose: the store keeps the winner and
+/// gives the loser back, for the Node to carry whole in a Domain Exception's report, or drop where the SC's policy is
+/// Settle and the records are an Observation's from different Keys (records.md Section 6.4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Contest {
+    /// What the contention is: `DUPLICATE_ID`, `HEADS` or `OBSERVATION_RECORDS`.
+    pub kind: ExceptionKind,
+    /// Whether the record given won, and so is now the one stored.
+    pub given_won: bool,
+    pub winner: Item,
+    pub loser: Item,
 }
 
 /// Whether a visitor of a query wants more.
@@ -52,15 +114,88 @@ pub enum Flow {
     Stop,
 }
 
-/// A line of the Journal or of a Sequence's file: the Journal's number for the record, when this store stored it, the
-/// peer it came from, if it did, and the record. The checksum is added after, as the line's last field.
+/// The checksum kept beside a Blob's bytes.
+#[derive(Debug, Serialize, Deserialize)]
+struct BlobSum {
+    sha256: [u8; 32],
+    length: u64,
+}
+
+/// A line of the Journal or of a Sequence's file: the Journal's number for it, when this store wrote it, the peer the
+/// record came from, if it did, and what it holds. The checksum is added after, as the line's last field.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Line {
     n: u64,
     t: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     from: Option<String>,
-    record: StoredRecord,
+    /// For a line of a batch: the Journal's number of the batch's first line, which its commit line names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    batch: Option<u64>,
+    #[serde(flatten)]
+    body: Body,
+}
+
+/// What a line holds: a record, a Record Index entry, the mark that what was at a key is gone, which compaction
+/// removes with what it marks, or the commit of a batch, without which a batch's lines count for nothing.
+// One is held at a time, as a line is read or written, so its records need no box.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Body {
+    Record(Item),
+    Entry(Entry),
+    Gone(Gone),
+    Commit(Commit),
+}
+
+/// The commit of a batch (see [`FileStorage::put_batch`]): the Journal's number of its first line. A batch's lines are
+/// indexed only once their commit is read, so that a batch cut short by a crash is as if it had never been put.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Commit {
+    first: u64,
+}
+
+/// The keys of a line which is at no key, a batch's commit.
+static NO_KEY: String = String::new();
+
+impl Body {
+    /// The hash key and sort key it is at.
+    fn keys(&self) -> (&String, &String) {
+        match self {
+            Body::Record(record) => (record.hash_key(), record.sort_key()),
+            Body::Entry(entry) => (&entry.hash_key, &entry.sort_key),
+            Body::Gone(gone) => (&gone.hash_key, &gone.sort_key),
+            Body::Commit(_) => (&NO_KEY, &NO_KEY),
+        }
+    }
+
+    fn into_record(self) -> Option<Item> {
+        match self {
+            Body::Record(record) => Some(record),
+            _ => None,
+        }
+    }
+}
+
+/// A Record Index entry (backends.md Section 3.4): at hash key `<Domain ID>/id/<Base ID>` and sort key the Version ID,
+/// followed by the signing Key's ID for a compound Object's first Versions, which share their ID; it says where the
+/// record is. Each Node keeps its own, so it is the store's, never exchanged or signed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    hash_key: String,
+    sort_key: String,
+    record_hash_key: String,
+    record_sort_key: String,
+}
+
+/// The mark that what was at a key, a dropped record or its entry, is gone.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Gone {
+    hash_key: String,
+    sort_key: String,
 }
 
 impl Line {
@@ -170,6 +305,37 @@ struct Inner {
     /// The hour being appended to, and its file.
     hour: Option<(String, File)>,
     damaged: Vec<Damage>,
+    /// The Observation Sequences the store knows, from their Descriptors, by ID (records.md Section 2.7): few, so held
+    /// in memory, and kept in their own file.
+    observation_sequences: BTreeSet<BruceId>,
+    /// The batch being put, if one is.
+    batch: Option<Batch>,
+}
+
+/// A batch being put: what undoes it, should any of it fail.
+struct Batch {
+    /// The Journal's number of its first line.
+    first: u64,
+    /// The hour it is written in, whatever the clock says meanwhile, and the length of that hour's file before it.
+    hour: String,
+    length: u64,
+    /// Each key its lines were indexed at, with what was indexed there before, in the order written.
+    undo: Vec<Undo>,
+    /// The Observation Sequences known before it.
+    observation_sequences: BTreeSet<BruceId>,
+}
+
+/// A line's keys and where it is.
+type Indexed = ((String, String), Pending);
+
+/// A key a batch's line was indexed at, and what was indexed there before.
+type Undo = ((String, String), Option<Pending>);
+
+/// Why a batch was not put: the record at this position would not have been stored, as this says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NotStored {
+    pub position: usize,
+    pub stored: Stored,
 }
 
 /// The clock a store reads, for the time each record is stored and the Journal's hours: the system's, or a test's.
@@ -177,6 +343,8 @@ pub type Clock = Box<dyn Fn() -> OffsetDateTime + Send + Sync>;
 
 /// A Domain's records in files.
 pub struct FileStorage {
+    /// The Domain whose store it is, which its Record Index's hash keys name.
+    domain: BruceId,
     /// The Domain's directory, `<root>/<Domain ID>`.
     dir: PathBuf,
     /// The time each record is stored, and so the Journal's hours.
@@ -190,6 +358,11 @@ impl FileStorage {
     /// system's clock.
     pub fn open(root: &Path, domain: &BruceId) -> anyhow::Result<FileStorage> {
         FileStorage::open_with_clock(root, domain, Box::new(OffsetDateTime::now_utc))
+    }
+
+    /// The store's clock's time: the time a Node gives what it writes now.
+    pub fn now(&self) -> anyhow::Result<crate::scalars::Time> {
+        crate::scalars::Time::new((self.clock)()).ok_or_else(|| anyhow!("The store's clock is not in UTC"))
     }
 
     /// Opens the store with the clock given, see open.
@@ -225,7 +398,15 @@ impl FileStorage {
             write_atomically(&state_path, &serde_json::to_vec(&state)?)?;
             state
         };
+        let sequences_path = dir.join(OBSERVATION_SEQUENCES);
+        let observation_sequences = if sequences_path.exists() || restore(&sequences_path) {
+            serde_json::from_slice(&fs::read(&sequences_path)?)
+                .with_context(|| format!("{} is not a list of Sequence IDs", sequences_path.display()))?
+        } else {
+            BTreeSet::new()
+        };
         let storage = FileStorage {
+            domain: *domain,
             dir,
             clock,
             sync_each_put: std::sync::atomic::AtomicBool::new(true),
@@ -234,6 +415,8 @@ impl FileStorage {
                 pending: BTreeMap::new(),
                 hour: None,
                 damaged: Vec::new(),
+                observation_sequences,
+                batch: None,
             }),
         };
         storage.index_journal()?;
@@ -243,6 +426,8 @@ impl FileStorage {
     /// Indexes the hours not yet compacted, and moves the Journal's next number past every number in them.
     fn index_journal(&self) -> anyhow::Result<()> {
         let mut inner = self.lock()?;
+        // A batch's lines, by its first number, until its commit is read; those of a batch never committed are left.
+        let mut batches: BTreeMap<u64, Vec<Indexed>> = BTreeMap::new();
         for hour in self.hours()? {
             let path = self.hour_path(&hour);
             let mut offset = 0u64;
@@ -258,21 +443,37 @@ impl FileStorage {
                 match Line::parse(line_text) {
                     Ok(line) => {
                         inner.state.next = inner.state.next.max(line.n + 1);
-                        let keys = (line.record.hash_key().clone(), line.record.sort_key().clone());
-                        inner.pending.insert(
-                            keys,
-                            Pending {
+                        if let Body::Commit(commit) = &line.body {
+                            for (keys, pending) in batches.remove(&commit.first).unwrap_or_default() {
+                                inner.pending.insert(keys, pending);
+                            }
+                        } else {
+                            let (hash_key, sort_key) = line.body.keys();
+                            let keys = (hash_key.clone(), sort_key.clone());
+                            let pending = Pending {
                                 hour: hour.clone(),
                                 offset,
                                 length: line_text.len(),
                                 n: line.n,
-                            },
-                        );
+                            };
+                            match line.batch {
+                                Some(first) => batches.entry(first).or_default().push((keys, pending)),
+                                None => {
+                                    inner.pending.insert(keys, pending);
+                                }
+                            }
+                        }
                     }
                     Err(error) => note_damage(&mut inner, &path, offset, &error),
                 }
                 offset += read as u64;
             }
+        }
+        for (first, lines) in batches {
+            warn!(
+                "A batch of {} lines from the Journal's number {first} was never committed, and is left out",
+                lines.len()
+            );
         }
         Ok(())
     }
@@ -293,48 +494,425 @@ impl FileStorage {
         Ok(())
     }
 
-    /// Stores a record, given with the peer it came from, if it did, unless the same Version is held: then only
-    /// Notarisations it brings which the store has not are added (backends.md Section 4.5). A different Version under
-    /// the same keys is refused, since a sort key ends with the Absolute ID and a Version never changes.
-    pub fn put(&self, record: &StoredRecord, from: Option<&str>) -> anyhow::Result<Stored> {
+    /// Stores a record, given with the peer it came from, if it did, checking first for a duplicate in the one place
+    /// the record could be (records.md Section 2.7): the Record Index for an Object's Version, the place its ID gives
+    /// for an Observation or an Exception. A copy of a record held adds only the Notarisations it brings which the
+    /// store has not (backends.md Section 4.5); records which contend for one place are settled by the standard
+    /// tie-break, and the loser given back (see [`Stored`]).
+    pub fn put(&self, record: &Item, from: Option<&str>) -> anyhow::Result<Stored> {
         ensure!(
             record.hash_key().split('/').count() == 3,
             "{} is not a hash key, <Domain>/<Kind>/<Sequence>",
             record.hash_key()
         );
         ensure!(!record.sort_key().is_empty(), "A record's sort key is empty");
+        let submission: Record = read(record.value().submission())?;
+        ensure!(
+            submission.id() == record.value().id(),
+            "The record's ID is not its submission's"
+        );
         let mut inner = self.lock()?;
-        let held = self.get_locked(&inner, record.hash_key(), record.sort_key())?;
-        let (to_write, result) = match held {
-            None => (record.clone(), Stored::New),
-            Some(held) => {
-                ensure!(
-                    held.value() == record.value(),
-                    "A different Version is held at {} {}",
-                    record.hash_key(),
-                    record.sort_key()
-                );
-                let mut notarisations = held.metadata().notarisations().to_vec();
-                for notarisation in record.metadata().notarisations() {
-                    if !notarisations.contains(notarisation) {
-                        notarisations.push(notarisation.clone());
-                    }
-                }
-                if notarisations.len() == held.metadata().notarisations().len() {
-                    return Ok(Stored::Held);
-                }
-                let metadata = held.metadata().to_builder().with_notarisations(notarisations).build()?;
-                (held.to_builder().with_metadata(metadata).build()?, Stored::Merged)
-            }
-        };
-        self.append(&mut inner, to_write, from)?;
-        Ok(result)
+        self.put_locked(&mut inner, record, &submission, from)
     }
 
-    /// Appends a record to the hour's Journal file, and indexes it.
-    fn append(&self, inner: &mut Inner, record: StoredRecord, from: Option<&str>) -> anyhow::Result<()> {
+    fn put_locked(
+        &self,
+        inner: &mut Inner,
+        record: &Item,
+        submission: &Record,
+        from: Option<&str>,
+    ) -> anyhow::Result<Stored> {
+        match submission {
+            Record::Object(object) => {
+                let stored = self.put_version(inner, record, object, from)?;
+                self.note_descriptor(inner, record, object, stored)
+            }
+            Record::Observation(_) => self.put_at_place(inner, record, ExceptionKind::ObservationRecords, from),
+            // An Exception's sort key holds its signing Key and time, so two at one key are a duplicate.
+            Record::Exception(_) => self.put_at_place(inner, record, ExceptionKind::DuplicateId, from),
+        }
+    }
+
+    /// Stores records admitted together, as one: a record and the IndexEntries which list it (perimeters.md Section
+    /// 6.1). Either every record is stored or none is: if one would not be, as a Version which loses a contention or
+    /// is stale is not, nothing is, and this says which and why; if the store fails part way, what was written is
+    /// undone, in the Journal and in memory. A batch's lines are tagged with its first number and followed by a
+    /// commit, and a store reopened after a crash which cut a batch short indexes none of it.
+    pub fn put_batch(&self, records: &[Item]) -> anyhow::Result<Result<Vec<Stored>, NotStored>> {
+        let mut submissions = Vec::with_capacity(records.len());
+        for record in records {
+            ensure!(
+                record.hash_key().split('/').count() == 3,
+                "{} is not a hash key, <Domain>/<Kind>/<Sequence>",
+                record.hash_key()
+            );
+            ensure!(!record.sort_key().is_empty(), "A record's sort key is empty");
+            let submission: Record = read(record.value().submission())?;
+            ensure!(
+                submission.id() == record.value().id(),
+                "The record's ID is not its submission's"
+            );
+            submissions.push(submission);
+        }
+        let mut inner = self.lock()?;
+        let hour = self.open_hour(&mut inner)?;
+        let length = match &inner.hour {
+            Some((_, file)) => file.metadata()?.len(),
+            None => 0,
+        };
+        inner.batch = Some(Batch {
+            first: inner.state.next,
+            hour,
+            length,
+            undo: Vec::new(),
+            observation_sequences: inner.observation_sequences.clone(),
+        });
+        let mut outcomes = Vec::with_capacity(records.len());
+        for (position, (record, submission)) in records.iter().zip(&submissions).enumerate() {
+            let stored = match self.put_locked(&mut inner, record, submission, None) {
+                Ok(stored) => stored,
+                Err(error) => {
+                    self.undo_batch(&mut inner)?;
+                    return Err(error);
+                }
+            };
+            let kept = match &stored {
+                Stored::Stale | Stored::UnderObservationSequence => false,
+                Stored::Contended(contest) => contest.given_won,
+                _ => true,
+            };
+            if !kept {
+                self.undo_batch(&mut inner)?;
+                return Ok(Err(NotStored { position, stored }));
+            }
+            outcomes.push(stored);
+        }
+        if let Err(error) = self.commit_batch(&mut inner) {
+            self.undo_batch(&mut inner)?;
+            return Err(error);
+        }
+        Ok(Ok(outcomes))
+    }
+
+    /// Writes a batch's commit line, and syncs it, so that the batch is put.
+    fn commit_batch(&self, inner: &mut Inner) -> anyhow::Result<()> {
+        let Some(batch) = &inner.batch else {
+            bail!("No batch is being put");
+        };
+        let first = batch.first;
+        let n = inner.state.next;
+        let text = Line {
+            n,
+            t: crate::scalars::Time::new((self.clock)())
+                .ok_or_else(|| anyhow!("The store's clock is not in UTC"))?
+                .to_string(),
+            from: None,
+            batch: None,
+            body: Body::Commit(Commit { first }),
+        }
+        .to_text()?;
+        let Some((_, file)) = inner.hour.as_mut() else {
+            bail!("The Journal's hour is not open");
+        };
+        file.seek(SeekFrom::End(0))?;
+        file.write_all(text.as_bytes())?;
+        file.write_all(b"\n")?;
+        file.sync_data()?;
+        inner.state.next = n + 1;
+        inner.batch = None;
+        Ok(())
+    }
+
+    /// Undoes a batch: cuts its lines from the Journal's hour, puts back what its lines had replaced in the index, and
+    /// forgets the Observation Sequences it taught the store.
+    fn undo_batch(&self, inner: &mut Inner) -> anyhow::Result<()> {
+        let Some(batch) = inner.batch.take() else {
+            return Ok(());
+        };
+        if let Some((open, file)) = inner.hour.as_mut()
+            && *open == batch.hour
+        {
+            file.set_len(batch.length)?;
+        }
+        for (keys, before) in batch.undo.into_iter().rev() {
+            match before {
+                Some(pending) => {
+                    inner.pending.insert(keys, pending);
+                }
+                None => {
+                    inner.pending.remove(&keys);
+                }
+            }
+        }
+        inner.state.next = batch.first;
+        if inner.observation_sequences != batch.observation_sequences {
+            inner.observation_sequences = batch.observation_sequences;
+            write_atomically(
+                &self.dir.join(OBSERVATION_SEQUENCES),
+                &serde_json::to_vec(&inner.observation_sequences)?,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Puts an Observation or an Exception, at the place its ID gives: the duplicate check is the read of that place.
+    /// Records from different Keys or times are `contention`; from one Key at one time, a duplicate.
+    fn put_at_place(
+        &self,
+        inner: &mut Inner,
+        record: &Item,
+        contention: ExceptionKind,
+        from: Option<&str>,
+    ) -> anyhow::Result<Stored> {
+        let Some(held) = self.get_locked(inner, record.hash_key(), record.sort_key())? else {
+            self.append(inner, Body::Record(record.clone()), from)?;
+            return Ok(Stored::New);
+        };
+        if let Some(same) = self.same_submission(inner, &held, record, from)? {
+            return Ok(same);
+        }
+        let one_signer = held.value().signature().key() == record.value().signature().key()
+            && signed_at(&held)?.instant() == signed_at(record)?.instant();
+        let kind = if one_signer {
+            ExceptionKind::DuplicateId
+        } else {
+            contention
+        };
+        let contest = contest(kind, record, held)?;
+        if contest.given_won {
+            self.append(inner, Body::Record(record.clone()), from)?;
+        }
+        Ok(Stored::Contended(contest))
+    }
+
+    /// What a put of a record with the same submission as the one held does, or `None` if the submissions differ: a
+    /// copy of the record merges its Notarisations; a second signature of it keeps the tie-break's winner.
+    fn same_submission(
+        &self,
+        inner: &mut Inner,
+        held: &Item,
+        record: &Item,
+        from: Option<&str>,
+    ) -> anyhow::Result<Option<Stored>> {
+        if held.value().submission() != record.value().submission() {
+            return Ok(None);
+        }
+        if held.value() == record.value() {
+            return Ok(Some(self.merge(inner, held, record, from)?));
+        }
+        if tie_break(record, held)? == Ordering::Greater {
+            self.replace(inner, held, record, from)?;
+            return Ok(Some(Stored::Resigned));
+        }
+        Ok(Some(Stored::Held))
+    }
+
+    /// Adds to the record held the Notarisations the copy given brings which it has not.
+    fn merge(&self, inner: &mut Inner, held: &Item, record: &Item, from: Option<&str>) -> anyhow::Result<Stored> {
+        let mut notarisations = held.metadata().notarisations().to_vec();
+        for notarisation in record.metadata().notarisations() {
+            if !notarisations.contains(notarisation) {
+                notarisations.push(notarisation.clone());
+            }
+        }
+        if notarisations.len() == held.metadata().notarisations().len() {
+            return Ok(Stored::Held);
+        }
+        let metadata = held.metadata().to_builder().with_notarisations(notarisations).build()?;
+        self.append(
+            inner,
+            Body::Record(held.to_builder().with_metadata(metadata).build()?),
+            from,
+        )?;
+        Ok(Stored::Merged)
+    }
+
+    /// Puts an Object's Version: the duplicate check is its Record Index entry, written with it. A Version at a place
+    /// which holds another of the same Object, as an index's entry key does, supersedes it, is superseded by it, or
+    /// is one of several heads (records.md Section 6.2).
+    fn put_version(
+        &self,
+        inner: &mut Inner,
+        record: &Item,
+        object: &crate::records::Object,
+        from: Option<&str>,
+    ) -> anyhow::Result<Stored> {
+        let id = *record.value().id();
+        // Only an Indexed ID is under a Base ID: a Type 0 ID is the Base ID itself, as a Descriptor's is. A stray from
+        // a peer was admitted where the Descriptor had not yet arrived, and is held as the peer holds it.
+        if from.is_none()
+            && let (Some(base), Some(_)) = (id.base_id(), id.index())
+            && inner.observation_sequences.contains(&BruceId::new_base(base))
+        {
+            return Ok(Stored::UnderObservationSequence);
+        }
+        let key = *record.value().signature().key();
+        let entry = self.entry_locked(inner, &id, &key)?;
+        let at_place = self.get_locked(inner, record.hash_key(), record.sort_key())?;
+        // The record held with this ID: where the Record Index says, or, in a store written before it, at the place.
+        let held = match &entry {
+            Some(entry) => self
+                .get_locked(inner, &entry.record_hash_key, &entry.record_sort_key)?
+                .filter(|held| held.value().id() == &id),
+            None => at_place.clone().filter(|held| {
+                held.value().id() == &id && (id.id_type() != 8 || *held.value().signature().key() == key)
+            }),
+        };
+        if let Some(held) = held {
+            if let Some(same) = self.same_submission(inner, &held, record, from)? {
+                return Ok(same);
+            }
+            if let Some(reencrypts) = object.reencrypts()
+                && reencrypts.instant() == signed_at(&held)?.instant()
+            {
+                self.replace(inner, &held, record, from)?;
+                return Ok(Stored::Reencrypted { replaced: held });
+            }
+            let contest = contest(ExceptionKind::DuplicateId, record, held)?;
+            if contest.given_won {
+                self.replace(inner, &contest.loser, record, from)?;
+            }
+            return Ok(Stored::Contended(contest));
+        }
+        let Some(other) = at_place else {
+            self.append(inner, Body::Record(record.clone()), from)?;
+            self.append(inner, Body::Entry(self.entry_for(record)?), from)?;
+            return Ok(Stored::New);
+        };
+        let Record::Object(other_object) = read::<Record>(other.value().submission())? else {
+            bail!(
+                "The place {} {} holds a record which is not an Object's Version",
+                record.hash_key(),
+                record.sort_key()
+            );
+        };
+        if object.predecessors().contains(other.value().id()) {
+            self.replace(inner, &other, record, from)?;
+            return Ok(Stored::Superseded { dropped: other });
+        }
+        if other_object.predecessors().contains(&id) {
+            return Ok(Stored::Stale);
+        }
+        ensure!(
+            other_object.object_id() == object.object_id(),
+            "A Version of another Object, {}, is held at {} {}",
+            other_object.object_id(),
+            record.hash_key(),
+            record.sort_key()
+        );
+        let contest = contest(ExceptionKind::Heads, record, other)?;
+        if contest.given_won {
+            self.replace(inner, &contest.loser, record, from)?;
+        }
+        Ok(Stored::Contended(contest))
+    }
+
+    /// Stores an Object's Version, or an Observation's or an Exception's record, in place of the one held, moving its
+    /// Record Index entry to it: the one held is gone from its place, and from the Record Index, unless the new one
+    /// takes them over.
+    fn replace(&self, inner: &mut Inner, held: &Item, record: &Item, from: Option<&str>) -> anyhow::Result<()> {
+        let indexed = matches!(read::<Record>(record.value().submission())?, Record::Object(_));
+        if (held.hash_key(), held.sort_key()) != (record.hash_key(), record.sort_key()) {
+            self.append(inner, gone(held.hash_key(), held.sort_key()), from)?;
+        }
+        self.append(inner, Body::Record(record.clone()), from)?;
+        if indexed {
+            let held_entry = self.entry_for(held)?;
+            let entry = self.entry_for(record)?;
+            if (held_entry.hash_key.as_str(), held_entry.sort_key.as_str())
+                != (entry.hash_key.as_str(), entry.sort_key.as_str())
+            {
+                self.append(inner, gone(&held_entry.hash_key, &held_entry.sort_key), from)?;
+            }
+            self.append(inner, Body::Entry(entry), from)?;
+        }
+        Ok(())
+    }
+
+    /// The Record Index's hash key and sort key for a Version ID signed by a Key: `<Domain ID>/id/<Base ID>`, the Base
+    /// ID the ID's own, or the ID itself for a Simple ID, and the ID, followed by the Key for a Compound ID.
+    fn entry_keys(&self, id: &BruceId, key: &BruceId) -> (String, String) {
+        let base = id.base_id().map(BruceId::new_base).unwrap_or(*id);
+        let hash_key = crate::record::hash_key(&self.domain, ID_KIND, &base);
+        let sort_key = if id.id_type() == 8 {
+            format!("{}/{}", id.canonical(), key.canonical())
+        } else {
+            id.canonical()
+        };
+        (hash_key, sort_key)
+    }
+
+    /// The Record Index entry for a stored Version.
+    fn entry_for(&self, record: &Item) -> anyhow::Result<Entry> {
+        let (hash_key, sort_key) = self.entry_keys(record.value().id(), record.value().signature().key());
+        Ok(Entry {
+            hash_key,
+            sort_key,
+            record_hash_key: record.hash_key().clone(),
+            record_sort_key: record.sort_key().clone(),
+        })
+    }
+
+    /// The Record Index entry for a Version ID signed by a Key, if there is one.
+    fn entry_locked(&self, inner: &Inner, id: &BruceId, key: &BruceId) -> anyhow::Result<Option<Entry>> {
+        let (hash_key, sort_key) = self.entry_keys(id, key);
+        Ok(match self.body_locked(inner, &hash_key, &sort_key)? {
+            Some(Body::Entry(entry)) => Some(entry),
+            _ => None,
+        })
+    }
+
+    /// Appends a line to the hour's Journal file, and indexes it.
+    fn append(&self, inner: &mut Inner, body: Body, from: Option<&str>) -> anyhow::Result<()> {
         let now = (self.clock)();
-        let hour = hour_name(now)?;
+        let hour = self.open_hour(inner)?;
+        let n = inner.state.next;
+        let (hash_key, sort_key) = body.keys();
+        let keys = (hash_key.clone(), sort_key.clone());
+        let text = Line {
+            n,
+            t: crate::scalars::Time::new(now)
+                .ok_or_else(|| anyhow!("The store's clock is not in UTC"))?
+                .to_string(),
+            from: from.map(str::to_string),
+            batch: inner.batch.as_ref().map(|batch| batch.first),
+            body,
+        }
+        .to_text()?;
+        let batched = inner.batch.is_some();
+        let Some((_, file)) = inner.hour.as_mut() else {
+            bail!("The Journal's hour is not open");
+        };
+        let offset = file.seek(SeekFrom::End(0))?;
+        file.write_all(text.as_bytes())?;
+        file.write_all(b"\n")?;
+        // A batch is synced once, with its commit.
+        if !batched && self.sync_each_put.load(std::sync::atomic::Ordering::Relaxed) {
+            file.sync_data()?;
+        }
+        inner.state.next = n + 1;
+        let before = inner.pending.insert(
+            keys.clone(),
+            Pending {
+                hour,
+                offset,
+                length: text.len(),
+                n,
+            },
+        );
+        if let Some(batch) = inner.batch.as_mut() {
+            batch.undo.push((keys, before));
+        }
+        Ok(())
+    }
+
+    /// Opens the Journal's hour to append to, and names it: the clock's, or, while a batch is being put, the batch's,
+    /// so that a batch is in one file.
+    fn open_hour(&self, inner: &mut Inner) -> anyhow::Result<String> {
+        let hour = match &inner.batch {
+            Some(batch) => batch.hour.clone(),
+            None => hour_name((self.clock)())?,
+        };
         if inner.hour.as_ref().is_none_or(|(open, _)| *open != hour) {
             let file = OpenOptions::new()
                 .create(true)
@@ -343,54 +921,90 @@ impl FileStorage {
                 .with_context(|| format!("Unable to open the Journal's hour {hour}"))?;
             inner.hour = Some((hour.clone(), file));
         }
-        let n = inner.state.next;
-        let keys = (record.hash_key().clone(), record.sort_key().clone());
-        let text = Line {
-            n,
-            t: crate::scalars::Time::new(now)
-                .ok_or_else(|| anyhow!("The store's clock is not in UTC"))?
-                .to_string(),
-            from: from.map(str::to_string),
-            record,
+        Ok(hour)
+    }
+
+    /// The Domain whose store this is.
+    pub fn domain(&self) -> &BruceId {
+        &self.domain
+    }
+
+    /// Keeps a Blob's bytes under its ID, allocated by the writer as any ID is (records.md Section 2.4), with the
+    /// SHA-256 of its bytes beside them, and gives that digest, which an Attestation's attachment binds. A Blob is
+    /// never changed: putting the same bytes again changes nothing, and other bytes under the same ID are refused.
+    pub fn put_blob(&self, id: &BruceId, bytes: &[u8]) -> anyhow::Result<[u8; 32]> {
+        let inner = self.lock()?;
+        let digest: [u8; 32] = Sha256::digest(bytes).into();
+        let (path, sum_path) = self.blob_paths(&inner, id);
+        if let Some(held) = self.blob_sum(&sum_path)? {
+            ensure!(held.sha256 == digest, "The Blob {id} is held with other bytes");
+            return Ok(digest);
         }
-        .to_text()?;
-        let Some((_, file)) = inner.hour.as_mut() else {
-            bail!("The Journal's hour is not open");
+        let dir = path.parent().context("A Blob's path has a directory")?;
+        fs::create_dir_all(dir).with_context(|| format!("Unable to make {}", dir.display()))?;
+        write_atomically(&path, bytes)?;
+        let sum = BlobSum {
+            sha256: digest,
+            length: bytes.len() as u64,
         };
-        let offset = file.seek(SeekFrom::End(0))?;
-        file.write_all(text.as_bytes())?;
-        file.write_all(b"\n")?;
-        if self.sync_each_put.load(std::sync::atomic::Ordering::Relaxed) {
-            file.sync_data()?;
-        }
-        inner.state.next = n + 1;
-        inner.pending.insert(
-            keys,
-            Pending {
-                hour,
-                offset,
-                length: text.len(),
-                n,
-            },
+        // The checksum is written last, so that a Blob is held only once both are.
+        write_atomically(&sum_path, &serde_json::to_vec(&sum)?)?;
+        Ok(digest)
+    }
+
+    /// A Blob's bytes, if the store holds it, checked against the checksum kept beside them.
+    pub fn get_blob(&self, id: &BruceId) -> anyhow::Result<Option<Vec<u8>>> {
+        let inner = self.lock()?;
+        let (path, sum_path) = self.blob_paths(&inner, id);
+        let Some(sum) = self.blob_sum(&sum_path)? else {
+            return Ok(None);
+        };
+        let bytes = fs::read(&path).with_context(|| format!("Unable to read the Blob {id}"))?;
+        ensure!(
+            bytes.len() as u64 == sum.length && <[u8; 32]>::from(Sha256::digest(&bytes)) == sum.sha256,
+            "The Blob {id} does not match its checksum"
         );
-        Ok(())
+        Ok(Some(bytes))
+    }
+
+    /// A Blob's file and its checksum's: `blobs/<split>/<ID>`, split as a Sequence's directory is, by a CRC32 of the
+    /// ID.
+    fn blob_paths(&self, inner: &Inner, id: &BruceId) -> (PathBuf, PathBuf) {
+        let canonical = id.canonical();
+        let dir = self.dir.join(BLOBS).join(inner.state.split.name(&canonical));
+        (dir.join(&canonical), dir.join(format!("{canonical}.json")))
+    }
+
+    fn blob_sum(&self, path: &Path) -> anyhow::Result<Option<BlobSum>> {
+        if !path.exists() {
+            return Ok(None);
+        }
+        let text = fs::read(path).with_context(|| format!("Unable to read {}", path.display()))?;
+        Ok(Some(serde_json::from_slice(&text).with_context(|| {
+            format!("{} is not a Blob's checksum", path.display())
+        })?))
     }
 
     /// The record at a hash key and sort key, if there is one.
-    pub fn get(&self, hash_key: &str, sort_key: &str) -> anyhow::Result<Option<StoredRecord>> {
+    pub fn get(&self, hash_key: &str, sort_key: &str) -> anyhow::Result<Option<Item>> {
         let inner = self.lock()?;
         self.get_locked(&inner, hash_key, sort_key)
     }
 
-    fn get_locked(&self, inner: &Inner, hash_key: &str, sort_key: &str) -> anyhow::Result<Option<StoredRecord>> {
+    fn get_locked(&self, inner: &Inner, hash_key: &str, sort_key: &str) -> anyhow::Result<Option<Item>> {
+        Ok(self.body_locked(inner, hash_key, sort_key)?.and_then(Body::into_record))
+    }
+
+    /// What is at a hash key and sort key: the Journal's latest line for it, or else the line in its file.
+    fn body_locked(&self, inner: &Inner, hash_key: &str, sort_key: &str) -> anyhow::Result<Option<Body>> {
         if let Some(pending) = inner.pending.get(&(hash_key.to_string(), sort_key.to_string())) {
-            return Ok(Some(self.read_pending(pending)?.record));
+            return Ok(Some(self.read_pending(pending)?.body));
         }
         let path = self.file_path(&inner.state, hash_key, sort_key)?;
         let mut found = None;
         self.read_file(&path, &mut |line| {
-            if line.record.sort_key() == sort_key {
-                found = Some(line.record);
+            if line.body.keys().1 == sort_key {
+                found = Some(line.body);
                 return Ok(Flow::Stop);
             }
             Ok(Flow::Continue)
@@ -398,20 +1012,85 @@ impl FileStorage {
         Ok(found)
     }
 
-    /// The records of a hash key with sort keys in range, in sort key order, one at a time, until visit says Stop.
+    /// The records of a hash key with sort keys in range, in sort key order, one at a time, until visit says Stop,
+    /// read a page at a time with [`Self::query_page`]. The store is not locked while a page is visited, so a record
+    /// put meanwhile is visited if its sort key is after the page's.
     pub fn query(
         &self,
         hash_key: &str,
         range: Range<&str>,
-        visit: &mut dyn FnMut(StoredRecord) -> anyhow::Result<Flow>,
+        visit: &mut dyn FnMut(Item) -> anyhow::Result<Flow>,
     ) -> anyhow::Result<()> {
+        let mut after = None;
+        loop {
+            let (page, next) = self.query_page(hash_key, range.clone(), after.as_deref(), QUERY_PAGE)?;
+            for record in page {
+                if visit(record)? == Flow::Stop {
+                    return Ok(());
+                }
+            }
+            let Some(next) = next else {
+                return Ok(());
+            };
+            after = Some(next);
+        }
+    }
+
+    /// A page of the records of a hash key with sort keys in range, in sort key order, after the cursor given, and the
+    /// cursor for the next page if there may be more: any Sequence, an Observation Sequence among them. Only a page is
+    /// held in memory, however many records there are, though the file backend reads through the Sequence's file to
+    /// find it, as its lines are not in sort key order on disk.
+    pub fn query_page(
+        &self,
+        hash_key: &str,
+        range: Range<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<(Vec<Item>, Option<String>)> {
         let inner = self.lock()?;
-        let mut records: BTreeMap<String, StoredRecord> = BTreeMap::new();
+        let (page, next) = self.page_locked(&inner, hash_key, range, after, limit)?;
+        Ok((page.into_values().filter_map(Body::into_record).collect(), next))
+    }
+
+    /// A page of what is at a hash key, after the cursor given, and the cursor for the next page if it was full.
+    fn page_locked(
+        &self,
+        inner: &Inner,
+        hash_key: &str,
+        range: Range<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<(BTreeMap<String, Body>, Option<String>)> {
+        ensure!(limit > 0, "A page holds at least one record");
+        // `\0` sorts before every other character, so the key after the cursor is the cursor followed by it.
+        let start = match after {
+            Some(after) if after >= range.start => format!("{after}\0"),
+            _ => range.start.to_string(),
+        };
+        let page = self.scan_page_locked(inner, hash_key, &(start.as_str()..range.end), limit)?;
+        let next = if page.len() == limit {
+            page.keys().next_back().cloned()
+        } else {
+            None
+        };
+        Ok((page, next))
+    }
+
+    /// What is at a hash key with sort keys in range, by sort key: its files' lines, with the Journal's over them, and
+    /// without what the Journal marks gone.
+    fn scan_locked(
+        &self,
+        inner: &Inner,
+        hash_key: &str,
+        range: &Range<&str>,
+    ) -> anyhow::Result<BTreeMap<String, Body>> {
+        let mut bodies: BTreeMap<String, Body> = BTreeMap::new();
         let in_range = |key: &str| key >= range.start && key < range.end;
-        for path in self.sequence_files(&inner.state, hash_key, &range)? {
+        for path in self.sequence_files(&inner.state, hash_key, range)? {
             self.read_file(&path, &mut |line| {
-                if in_range(line.record.sort_key()) {
-                    records.insert(line.record.sort_key().clone(), line.record);
+                let sort_key = line.body.keys().1.clone();
+                if in_range(&sort_key) {
+                    bodies.insert(sort_key, line.body);
                 }
                 Ok(Flow::Continue)
             })?;
@@ -421,15 +1100,247 @@ impl FileStorage {
             if key_hash != hash_key || !in_range(sort_key) {
                 break;
             }
-            records.insert(sort_key.clone(), self.read_pending(pending)?.record);
-        }
-        drop(inner);
-        for record in records.into_values() {
-            if visit(record)? == Flow::Stop {
-                break;
+            match self.read_pending(pending)?.body {
+                Body::Gone(_) => {
+                    bodies.remove(sort_key);
+                }
+                body => {
+                    bodies.insert(sort_key.clone(), body);
+                }
             }
         }
-        Ok(())
+        Ok(bodies)
+    }
+
+    /// The records an ID names, of whatever kind (records.md Section 2.7): every report and resolution of an
+    /// Exception, for a Type 9 ID; otherwise the Observation at the place the ID gives, if its Base ID is an
+    /// Observation Sequence's, whose ID space is its Observations', even where a stray Version was given the same ID
+    /// (exceptions.md Section 6.1); otherwise the Versions the Record Index finds; and otherwise an Observation of a
+    /// Sequence the store does not know.
+    pub fn get_by_id(&self, id: &BruceId) -> anyhow::Result<Vec<Item>> {
+        let inner = self.lock()?;
+        if id.id_type() == 9 {
+            return self.exception_locked(&inner, id);
+        }
+        let known = id.index().is_some()
+            && id
+                .base_id()
+                .is_some_and(|base| inner.observation_sequences.contains(&BruceId::new_base(base)));
+        if known && let Some(observation) = self.observation_locked(&inner, id)? {
+            return Ok(vec![observation]);
+        }
+        let versions = self.versions_locked(&inner, id)?;
+        if !versions.is_empty() {
+            return Ok(versions);
+        }
+        Ok(self.observation_locked(&inner, id)?.into_iter().collect())
+    }
+
+    /// The Versions with this Version ID, found through the Record Index (records.md Section 2.7): one, or for a
+    /// compound Object's first Version, one for each Key which signed one. A read which expects a Version, so that a
+    /// stray Version under an Observation Sequence's ID is still found until its Exception is resolved.
+    pub fn get_version(&self, id: &BruceId) -> anyhow::Result<Vec<Item>> {
+        let inner = self.lock()?;
+        self.versions_locked(&inner, id)
+    }
+
+    /// The Observation with this ID, at the place it gives, with no lookup in the Record Index (records.md Section
+    /// 2.7).
+    pub fn get_observation(&self, id: &BruceId) -> anyhow::Result<Option<Item>> {
+        let inner = self.lock()?;
+        self.observation_locked(&inner, id)
+    }
+
+    fn versions_locked(&self, inner: &Inner, id: &BruceId) -> anyhow::Result<Vec<Item>> {
+        let canonical = id.canonical();
+        let (hash_key, _) = self.entry_keys(id, id);
+        // The ID's own entry and, for a Compound ID, those after it with a Key: `/` sorts before `0`.
+        let end = format!("{canonical}0");
+        let mut records = Vec::new();
+        for body in self
+            .scan_locked(inner, &hash_key, &(canonical.as_str()..end.as_str()))?
+            .into_values()
+        {
+            if let Body::Entry(entry) = body
+                && let Some(record) = self.get_locked(inner, &entry.record_hash_key, &entry.record_sort_key)?
+                && record.value().id() == id
+            {
+                records.push(record);
+            }
+        }
+        Ok(records)
+    }
+
+    fn observation_locked(&self, inner: &Inner, id: &BruceId) -> anyhow::Result<Option<Item>> {
+        let (Some(base), Some(_)) = (id.base_id(), id.index()) else {
+            return Ok(None);
+        };
+        let hash_key = crate::record::hash_key(&self.domain, "data", &BruceId::new_base(base));
+        Ok(self
+            .get_locked(inner, &hash_key, &index_text(id))?
+            .filter(|record| record.value().id() == id))
+    }
+
+    /// Every report and resolution of the Exception with this Type 9 ID, at the place it gives.
+    fn exception_locked(&self, inner: &Inner, id: &BruceId) -> anyhow::Result<Vec<Item>> {
+        let Some(base) = id.base_id() else {
+            return Ok(Vec::new());
+        };
+        let hash_key = crate::record::hash_key(&self.domain, "exceptions", &BruceId::new_base(base));
+        let start = format!("{}/", index_text(id));
+        let end = format!("{}0", index_text(id));
+        Ok(self
+            .scan_locked(inner, &hash_key, &(start.as_str()..end.as_str()))?
+            .into_values()
+            .filter_map(Body::into_record)
+            .collect())
+    }
+
+    /// A page of the Versions held with Indexed IDs under a Base ID, from the Record Index, in the order of their IDs,
+    /// after the cursor given, and the cursor for the next page if there may be more. The Base ID's own Version, if
+    /// any, is not among them: [`Self::get_version`] finds it. Under an Observation Sequence's ID they are strays,
+    /// admitted before its Descriptor arrived, which the resolver reads this way (exceptions.md Section 6.1).
+    pub fn versions_under(
+        &self,
+        base: &BruceId,
+        after: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<(Vec<Item>, Option<String>)> {
+        let inner = self.lock()?;
+        self.versions_under_locked(&inner, base, after, limit)
+    }
+
+    /// Drops a stray which a resolution names as moved (exceptions.md Section 6.1): its record and its Record Index
+    /// entry are marked gone. Says whether it was held.
+    pub fn drop_stray(&self, stray: &Item) -> anyhow::Result<bool> {
+        let mut inner = self.lock()?;
+        let entry = self.entry_for(stray)?;
+        let held = self.get_locked(&inner, stray.hash_key(), stray.sort_key())?;
+        if held.is_none_or(|held| held.value() != stray.value()) {
+            return Ok(false);
+        }
+        self.append(&mut inner, gone(stray.hash_key(), stray.sort_key()), None)?;
+        self.append(&mut inner, gone(&entry.hash_key, &entry.sort_key), None)?;
+        Ok(true)
+    }
+
+    fn versions_under_locked(
+        &self,
+        inner: &Inner,
+        base: &BruceId,
+        after: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<(Vec<Item>, Option<String>)> {
+        ensure!(base.as_base().is_some(), "{base} is not a Base ID");
+        let hash_key = crate::record::hash_key(&self.domain, ID_KIND, base);
+        // The Base ID's own, a Type 0 ID, whose header `0` sorts before every Indexed ID's.
+        let (page, next) = self.page_locked(inner, &hash_key, "1".."\u{10FFFF}", after, limit)?;
+        let mut versions = Vec::new();
+        for body in page.into_values() {
+            if let Body::Entry(entry) = body
+                && let Some(version) = self.get_locked(inner, &entry.record_hash_key, &entry.record_sort_key)?
+            {
+                versions.push(version);
+            }
+        }
+        Ok((versions, next))
+    }
+
+    /// The first `limit` of what [`Self::scan_locked`] would give, holding no more than that in memory: the files'
+    /// lines which the Journal does not overlay, then the Journal's own. Compaction writes each file in sort key order
+    /// (backends.md Section 4.3), so a file is read only until the page is full and its lines pass the page's last
+    /// key, and the Journal only until it alone would fill the page; the day files outside the range are not read.
+    fn scan_page_locked(
+        &self,
+        inner: &Inner,
+        hash_key: &str,
+        range: &Range<&str>,
+        limit: usize,
+    ) -> anyhow::Result<BTreeMap<String, Body>> {
+        let in_range = |key: &str| key >= range.start && key < range.end;
+        // The Journal's lines in the range, up to the `limit`th which is not Gone: no later one can be in the page,
+        // nor can a file's line it overlays.
+        let mut journal: BTreeMap<String, Body> = BTreeMap::new();
+        let mut kept = 0;
+        let from = (hash_key.to_string(), range.start.to_string());
+        for ((key_hash, sort_key), pending) in inner.pending.range(from..) {
+            if key_hash != hash_key || !in_range(sort_key) || kept == limit {
+                break;
+            }
+            let body = self.read_pending(pending)?.body;
+            if !matches!(body, Body::Gone(_)) {
+                kept += 1;
+            }
+            journal.insert(sort_key.clone(), body);
+        }
+        let mut page: BTreeMap<String, Body> = BTreeMap::new();
+        for path in self.sequence_files(&inner.state, hash_key, range)? {
+            self.read_file(&path, &mut |line| {
+                let sort_key = line.body.keys().1.clone();
+                if page.len() == limit && page.last_key_value().is_some_and(|(last, _)| sort_key > *last) {
+                    return Ok(Flow::Stop);
+                }
+                if in_range(&sort_key) && !journal.contains_key(&sort_key) {
+                    page.insert(sort_key, line.body);
+                    if page.len() > limit {
+                        page.pop_last();
+                    }
+                }
+                Ok(Flow::Continue)
+            })?;
+        }
+        for (sort_key, body) in journal {
+            if !matches!(body, Body::Gone(_)) {
+                page.insert(sort_key, body);
+            }
+        }
+        while page.len() > limit {
+            page.pop_last();
+        }
+        Ok(page)
+    }
+
+    /// Learns an Observation Sequence from its Descriptor, the first time the store holds it, so that a Version with
+    /// an ID under the Sequence's ID is refused from now on when it is newly admitted (records.md Section 2.7), and
+    /// says by [`Stored::Strays`] whether it already holds any, with one bounded read. Any other put is given back as
+    /// it was.
+    fn note_descriptor(
+        &self,
+        inner: &mut Inner,
+        record: &Item,
+        object: &Object,
+        stored: Stored,
+    ) -> anyhow::Result<Stored> {
+        let held = matches!(
+            stored,
+            Stored::New | Stored::Merged | Stored::Held | Stored::Resigned | Stored::Reencrypted { .. }
+        );
+        let Some(sequence) = self.observation_sequence(record, object) else {
+            return Ok(stored);
+        };
+        if !held || !inner.observation_sequences.insert(sequence) {
+            return Ok(stored);
+        }
+        write_atomically(
+            &self.dir.join(OBSERVATION_SEQUENCES),
+            &serde_json::to_vec(&inner.observation_sequences)?,
+        )?;
+        let (strays, _) = self.versions_under_locked(inner, &sequence, None, 1)?;
+        Ok(if strays.is_empty() { stored } else { Stored::Strays })
+    }
+
+    /// The Sequence's ID, if the record is an Observation Sequence's Descriptor: a Version of the Object whose ID is
+    /// its Sequence's, a Type 0 ID, at sort key `-` (records.md Section 5.4), whose payload says it is one.
+    fn observation_sequence(&self, record: &Item, object: &Object) -> Option<BruceId> {
+        let sequence = *object.object_id();
+        let descriptor = object.sequence() == &sequence
+            && sequence.as_base().is_some()
+            && record.sort_key() == "-"
+            && record.hash_key() == &crate::record::hash_key(&self.domain, "data", &sequence);
+        let observation = descriptor
+            && serde_json::from_str::<Descriptor>(object.payload())
+                .is_ok_and(|descriptor| descriptor.sequence_type() == &SequenceType::Observation);
+        observation.then_some(sequence)
     }
 
     /// Compacts the oldest hour which has ended into the Sequences' files, a file at a time, then moves it to the kept
@@ -453,7 +1364,15 @@ impl FileStorage {
                 lines.insert(sort_key, text);
             })?;
             for ((_, sort_key), pending) in entries {
-                lines.insert(sort_key.clone(), self.read_pending_text(pending)?);
+                let text = self.read_pending_text(pending)?;
+                match Line::parse(&text)?.body {
+                    Body::Gone(_) => {
+                        lines.remove(sort_key);
+                    }
+                    _ => {
+                        lines.insert(sort_key.clone(), text);
+                    }
+                }
             }
             let mut bytes = Vec::new();
             for text in lines.values() {
@@ -495,15 +1414,21 @@ impl FileStorage {
         Ok(())
     }
 
-    /// The hash key of every Sequence the store holds, sorted: those in the Sequences' files, each found from the first
-    /// record in its directory, since a record carries its own keys, and those only in the Journal so far.
+    /// The hash key of every Sequence the store holds, sorted, without the Record Index's: those in the Sequences'
+    /// files, each found from the first record in its directory, since a record carries its own keys, and those only in
+    /// the Journal so far.
     pub fn hash_keys(&self) -> anyhow::Result<Vec<String>> {
         let inner = self.lock()?;
-        let mut keys: std::collections::BTreeSet<String> =
-            inner.pending.keys().map(|(hash_key, _)| hash_key.clone()).collect();
+        let id_kind = format!("/{ID_KIND}/");
+        let mut keys: BTreeSet<String> = inner
+            .pending
+            .keys()
+            .map(|(hash_key, _)| hash_key.clone())
+            .filter(|hash_key| !hash_key.contains(&id_kind))
+            .collect();
         for kind in sorted_entries(&self.dir)? {
             let kind_dir = self.dir.join(&kind);
-            if kind == JOURNAL || !kind_dir.is_dir() {
+            if kind == JOURNAL || kind == ID_KIND || kind == BLOBS || !kind_dir.is_dir() {
                 continue;
             }
             for split in sorted_entries(&kind_dir)? {
@@ -511,7 +1436,7 @@ impl FileStorage {
                     let sequence_dir = kind_dir.join(&split).join(&sequence);
                     if let Some(file) = first_file(&sequence_dir)? {
                         self.read_file(&file, &mut |line| {
-                            keys.insert(line.record.hash_key().clone());
+                            keys.insert(line.body.keys().0.clone());
                             Ok(Flow::Stop)
                         })?;
                     }
@@ -564,7 +1489,8 @@ impl FileStorage {
         self.dir.join(JOURNAL).join(format!("{hour}.jsonl"))
     }
 
-    /// The directory of a hash key's Sequence: `<Kind>/<split>/<Sequence ID>`, the split chosen from the whole hash key.
+    /// The directory of a hash key's Sequence: `<Kind>/<split>/<Sequence ID>`, the split chosen from the whole hash
+    /// key.
     fn sequence_dir(&self, state: &State, hash_key: &str) -> anyhow::Result<PathBuf> {
         let mut parts = hash_key.split('/');
         let (Some(_domain), Some(kind), Some(sequence), None) =
@@ -637,7 +1563,7 @@ impl FileStorage {
     /// as they are.
     fn read_file_text(&self, path: &Path, visit: &mut dyn FnMut(String, String)) -> anyhow::Result<()> {
         self.read_file(path, &mut |line| {
-            let sort_key = line.record.sort_key().clone();
+            let sort_key = line.body.keys().1.clone();
             visit(sort_key, line.to_text()?);
             Ok(Flow::Continue)
         })
@@ -667,6 +1593,35 @@ fn note_damage(inner: &mut Inner, path: &Path, offset: u64, error: &anyhow::Erro
         offset,
         error: format!("{error:#}"),
     });
+}
+
+/// The line marking that what was at a key is gone.
+fn gone(hash_key: &str, sort_key: &str) -> Body {
+    Body::Gone(Gone {
+        hash_key: hash_key.to_string(),
+        sort_key: sort_key.to_string(),
+    })
+}
+
+/// A stored record's signing time, from its submission.
+fn signed_at(record: &Item) -> anyhow::Result<crate::scalars::Time> {
+    Ok(*read::<Record>(record.value().submission())?.signed_at())
+}
+
+/// Two records which contend, settled by the standard tie-break.
+fn contest(kind: ExceptionKind, given: &Item, held: Item) -> anyhow::Result<Contest> {
+    let given_won = tie_break(given, &held)? == Ordering::Greater;
+    let (winner, loser) = if given_won {
+        (given.clone(), held)
+    } else {
+        (held, given.clone())
+    };
+    Ok(Contest {
+        kind,
+        given_won,
+        winner,
+        loser,
+    })
 }
 
 /// The Journal's hour a time is in, e.g. `2026-12-10T07`.
@@ -718,8 +1673,10 @@ fn sorted_entries(dir: &Path) -> anyhow::Result<Vec<String>> {
 mod tests {
     use super::*;
     use crate::founding::{Founding, FoundingIds, found};
-    use crate::record::{Ed25519Signer, SUITE_1};
+    use crate::record::Signer;
+    use crate::record::{Ed25519Signer, SUITE_1, SortKey};
     use crate::scalars::Time;
+    use crate::testing::{ALICE, BOB, DOMAIN, NODE, SC, SEQUENCE, TestDir, World, observation, time, version};
     use bruce_graphql::bruce_id::BaseId;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicI64, Ordering};
@@ -728,27 +1685,6 @@ mod tests {
     const PINNED_SPLIT: &str = "GS";
 
     /// A directory of its own for a test, removed when it is dropped.
-    struct TestDir(PathBuf);
-
-    impl TestDir {
-        fn new(name: &str) -> TestDir {
-            let dir = std::env::temp_dir().join(format!("bruce-db-storage-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
-            TestDir(dir)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
     /// A clock a test sets, in seconds since the epoch.
     fn test_clock(start: &str) -> (Arc<AtomicI64>, Clock) {
         let seconds = Arc::new(AtomicI64::new(Time::parse(start).unwrap().instant().unix_timestamp()));
@@ -760,20 +1696,19 @@ mod tests {
     }
 
     /// The ten records of a Founding.
-    fn founded() -> (FoundingIds, Vec<StoredRecord>) {
-        let BruceId::Base(first) = BruceId::from_literal("Z-J70-000-000") else {
+    fn founded() -> (FoundingIds, Vec<Item>) {
+        let Some(first) = BruceId::from_literal("Z-J70-000-000").as_base() else {
             unreachable!()
         };
-        let BruceId::Base(sub_block_first) = BruceId::from_literal("Z-J70-010-000") else {
+        let Some(sub_block_first) = BruceId::from_literal("Z-J70-010-000").as_base() else {
             unreachable!()
         };
         let founding = Founding {
             name: None,
-            block: "0000000000000000ZJ70000".to_string(),
+            block: "0000000000000000ZJ70".to_string(),
             first,
             sub_block: "0000000000000000ZJ7001".to_string(),
             sub_block_first,
-            since: None,
             founder_name: "Alice".to_string(),
             device_name: "Alice's laptop".to_string(),
             cipher_suite: SUITE_1,
@@ -785,7 +1720,7 @@ mod tests {
         (ids, found(&founding, &ids, &founder, &node).unwrap().records)
     }
 
-    fn all(storage: &FileStorage, hash_key: &str) -> Vec<StoredRecord> {
+    fn all(storage: &FileStorage, hash_key: &str) -> Vec<Item> {
         let mut records = Vec::new();
         storage
             .query(hash_key, "".."\u{10FFFF}", &mut |record| {
@@ -794,6 +1729,107 @@ mod tests {
             })
             .unwrap();
         records
+    }
+
+    #[test]
+    fn a_batch_is_stored_whole_or_not_at_all() {
+        let root = TestDir::new("batch");
+        let (ids, records) = founded();
+        let (_, clock) = test_clock("2026-12-11T10:00:00Z");
+        let storage = FileStorage::open_with_clock(root.path(), &ids.domain, clock).unwrap();
+        let place = |record: &Item| (record.hash_key().clone(), record.sort_key().clone());
+        let held = |storage: &FileStorage, record: &Item| {
+            let (hash_key, sort_key) = place(record);
+            storage.get(&hash_key, &sort_key).unwrap().is_some()
+        };
+
+        // Two records put as one are both held, and still are when the store is opened again.
+        let stored = storage.put_batch(&records[0..2]).unwrap().unwrap();
+        assert_eq!(stored, vec![Stored::New, Stored::New]);
+        drop(storage);
+        let (_, clock) = test_clock("2026-12-11T10:01:00Z");
+        let storage = FileStorage::open_with_clock(root.path(), &ids.domain, clock).unwrap();
+        assert!(held(&storage, &records[0]) && held(&storage, &records[1]));
+
+        // Records already held, put again in a batch, are held, which counts as stored.
+        let journal = storage.dir.join(JOURNAL).join("2026-12-11T10.jsonl");
+        let again = storage
+            .put_batch(&[records[2].clone(), records[0].clone()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(again, vec![Stored::New, Stored::Held]);
+
+        // A batch cut short by a crash, its commit line never written, is left out when the store is opened again.
+        let next = records[3].clone();
+        storage.put_batch(std::slice::from_ref(&next)).unwrap().unwrap();
+        drop(storage);
+        let text = fs::read_to_string(&journal).unwrap();
+        let without_commit: Vec<&str> = text.lines().collect();
+        let cut = without_commit[..without_commit.len() - 1].join("\n") + "\n";
+        fs::write(&journal, cut).unwrap();
+        let (_, clock) = test_clock("2026-12-11T10:03:00Z");
+        let storage = FileStorage::open_with_clock(root.path(), &ids.domain, clock).unwrap();
+        assert!(
+            !held(&storage, &next),
+            "the batch without its commit counts for nothing"
+        );
+        assert!(held(&storage, &records[2]));
+    }
+
+    #[test]
+    fn a_batch_which_fails_part_way_is_undone() {
+        let root = TestDir::new("batch-undone");
+        let (ids, records) = founded();
+        let (_, clock) = test_clock("2026-12-11T10:00:00Z");
+        let storage = FileStorage::open_with_clock(root.path(), &ids.domain, clock).unwrap();
+        storage.put(&records[0], None).unwrap();
+        let journal = storage.dir.join(JOURNAL).join("2026-12-11T10.jsonl");
+
+        // A record whose Version the store already holds a later Version of is stale, so the batch with it is undone,
+        // the record before it included, in the Journal and in memory.
+        let held = &records[0];
+        let Record::Object(object) = read::<Record>(held.value().submission()).unwrap() else {
+            panic!("the Founding's records are Objects")
+        };
+        let later_id = BruceId::from_literal("Z-J70-010-0Z0");
+        let later = object
+            .clone()
+            .into_builder()
+            .with_id(later_id)
+            .with_predecessors(vec![*object.id()])
+            .build()
+            .unwrap();
+        let submission = crate::record::compose(&Record::Object(later)).unwrap();
+        let mut value = held.value().clone().into_builder();
+        value.set_id(later_id);
+        value.set_submission(submission);
+        let later = held
+            .clone()
+            .into_builder()
+            .with_value(value.build().unwrap())
+            .build()
+            .unwrap();
+        assert!(matches!(storage.put(&later, None).unwrap(), Stored::Superseded { .. }));
+        let before = fs::read(&journal).unwrap();
+        let outcome = storage.put_batch(&[records[1].clone(), held.clone()]).unwrap();
+        assert_eq!(
+            outcome,
+            Err(NotStored {
+                position: 1,
+                stored: Stored::Stale
+            })
+        );
+        assert_eq!(fs::read(&journal).unwrap(), before, "the Journal is as it was");
+        let (hash_key, sort_key) = (records[1].hash_key().clone(), records[1].sort_key().clone());
+        assert!(
+            storage.get(&hash_key, &sort_key).unwrap().is_none(),
+            "the first record is not held either"
+        );
+        assert_eq!(
+            storage.put(&records[1], None).unwrap(),
+            Stored::New,
+            "and can be put afresh"
+        );
     }
 
     #[test]
@@ -850,7 +1886,14 @@ mod tests {
         assert_eq!(storage.hash_keys().unwrap(), expected);
         assert_eq!(FileStorage::domains(root.path()).unwrap(), vec![ids.domain]);
         // The Root SC's Memberships index holds the founder's and the Node's, in sort key order.
-        let memberships = all(&storage, records[6].hash_key());
+        let memberships_key = crate::record::hash_key(
+            &ids.domain,
+            "security",
+            &crate::index::Index::SecurityContextMemberships
+                .sequence(&ids.root_sc)
+                .unwrap(),
+        );
+        let memberships = all(&storage, &memberships_key);
         assert_eq!(memberships.len(), 2);
         assert!(memberships[0].sort_key() < memberships[1].sort_key());
     }
@@ -947,10 +1990,10 @@ mod tests {
         use crate::index::Index;
         let split = Split::default_for_new();
         let domain = BruceId::from_literal("Z-J70-000-000");
-        let BruceId::Base(first) = BruceId::from_literal("Z-J70-100-000") else {
+        let Some(first) = BruceId::from_literal("Z-J70-100-000").as_base() else {
             unreachable!()
         };
-        let id = |n: u128| BruceId::Base(BaseId::new(first.high(), first.low() + n).unwrap());
+        let id = |n: u128| BruceId::new_base(BaseId::new(first.high(), first.low() + n).unwrap());
         let key = |kind: &str, sequence: BruceId| format!("{}/{kind}/{}", domain.canonical(), sequence.canonical());
         let memberships = |step: u128| -> Vec<String> {
             (0..10_000)
@@ -964,15 +2007,7 @@ mod tests {
         };
         let type_1 = |step: u128| -> Vec<String> {
             (0..10_000)
-                .map(|i| {
-                    key(
-                        "data",
-                        BruceId::Suffixed {
-                            base: first,
-                            suffix: BaseId::from_u128(1 + i * step),
-                        },
-                    )
-                })
+                .map(|i| key("data", BruceId::new_allocated(first, BaseId::from_u128(1 + i * step))))
                 .collect()
         };
         let three_each: Vec<String> = (0..3_333)
@@ -1004,10 +2039,458 @@ mod tests {
         }
     }
 
+    /// A store of the test Domain, with a clock the test moves.
+    fn store(root: &TestDir, at: &str) -> (Arc<AtomicI64>, FileStorage) {
+        let (seconds, clock) = test_clock(at);
+        (
+            seconds,
+            FileStorage::open_with_clock(root.path(), &DOMAIN, clock).unwrap(),
+        )
+    }
+
+    /// An ID the test Node allocated.
+    fn allocated(n: u128) -> BruceId {
+        BruceId::new_allocated(NODE.as_base().unwrap(), BaseId::from_u128(n))
+    }
+
+    fn object(record: crate::records::Object) -> Record {
+        Record::Object(record)
+    }
+
+    #[test]
+    fn a_version_is_found_by_its_id_and_a_duplicate_settled_by_the_tie_break() {
+        let root = TestDir::new("duplicate");
+        let world = World::new();
+        let (seconds, storage) = store(&root, "2026-12-11T10:00:00Z");
+        let id = allocated(1);
+        let first = world.admit(
+            &object(version(id, id, &[], ALICE, "2026-12-11T09:00:00Z", "first")),
+            SortKey::Application,
+        );
+        assert_eq!(storage.put(&first, None).unwrap(), Stored::New);
+        assert_eq!(storage.get_by_id(&id).unwrap(), vec![first.clone()]);
+
+        // The ID issued twice: the later signing time wins, wherever its record is.
+        let second = world.admit(
+            &object(version(id, id, &[], BOB, "2026-12-11T09:30:00Z", "second")),
+            SortKey::Application,
+        );
+        let Stored::Contended(contest) = storage.put(&second, None).unwrap() else {
+            panic!("a duplicate contends");
+        };
+        assert_eq!(contest.kind, ExceptionKind::DuplicateId);
+        assert!(contest.given_won);
+        assert_eq!(contest.loser, first);
+        assert_eq!(storage.get_by_id(&id).unwrap(), vec![second.clone()]);
+        // The loser arriving again changes nothing, as it would on a Node which got them the other way round.
+        let Stored::Contended(contest) = storage.put(&first, None).unwrap() else {
+            panic!("a duplicate contends");
+        };
+        assert!(!contest.given_won);
+        assert_eq!(all(&storage, first.hash_key()), vec![second.clone()]);
+
+        // The same after compaction and reopening: the loser's place and the moved entry are folded in.
+        drop(storage);
+        seconds.fetch_add(3600, Ordering::Relaxed);
+        let (_, storage) = store(&root, "2026-12-11T11:05:00Z");
+        assert!(storage.compact().unwrap());
+        assert_eq!(storage.get_by_id(&id).unwrap(), vec![second.clone()]);
+        assert_eq!(all(&storage, first.hash_key()), vec![second]);
+        assert_eq!(
+            storage.hash_keys().unwrap(),
+            vec![first.hash_key().clone()],
+            "the Record Index is not listed"
+        );
+    }
+
+    #[test]
+    fn a_version_reencrypting_the_one_held_replaces_it() {
+        let root = TestDir::new("reencrypted");
+        let world = World::new();
+        let (_, storage) = store(&root, "2026-12-11T10:00:00Z");
+        let id = allocated(1);
+        let refused = version(id, id, &[], ALICE, "2026-12-11T09:00:00Z", "under the old SC Key");
+        let refused = world.admit(&object(refused), SortKey::Application);
+        storage.put(&refused, None).unwrap();
+        let again = version(id, id, &[], ALICE, "2026-12-11T09:05:00Z", "under the new SC Key")
+            .to_builder()
+            .with_sort_key("2026-12-11T09:00:00Z")
+            .with_reencrypts(time("2026-12-11T09:00:00Z"))
+            .build()
+            .unwrap();
+        let again = world.admit(&object(again), SortKey::Application);
+        assert_eq!(
+            storage.put(&again, None).unwrap(),
+            Stored::Reencrypted { replaced: refused }
+        );
+        assert_eq!(storage.get_by_id(&id).unwrap(), vec![again]);
+    }
+
+    #[test]
+    fn an_observation_keeps_the_tie_break_winner_whatever_the_order() {
+        let root = TestDir::new("observation");
+        let world = World::new();
+        let series = SEQUENCE.as_base().unwrap();
+        let id = BruceId::new_seconds(series, 1796303885);
+        let alice = world.admit(
+            &observation(id, ALICE, "2026-12-03T13:18:05Z", "74.5"),
+            SortKey::Application,
+        );
+        let bob = world.admit(
+            &observation(id, BOB, "2026-12-03T13:18:06Z", "74.6"),
+            SortKey::Application,
+        );
+        for (n, (name, order)) in [("in order", [&alice, &bob]), ("reversed", [&bob, &alice])]
+            .into_iter()
+            .enumerate()
+        {
+            let dir = TestDir::new(&format!("observation-{n}"));
+            let (_, storage) = store(&dir, "2026-12-11T10:00:00Z");
+            assert_eq!(storage.put(order[0], None).unwrap(), Stored::New);
+            let Stored::Contended(contest) = storage.put(order[1], None).unwrap() else {
+                panic!("{name}: an Observation's records from two Keys contend");
+            };
+            assert_eq!(contest.kind, ExceptionKind::ObservationRecords, "{name}");
+            assert_eq!(contest.winner, bob, "{name}: the later report wins");
+            assert_eq!(
+                storage.get_by_id(&id).unwrap(),
+                vec![bob.clone()],
+                "{name}: found with no entry"
+            );
+        }
+
+        // One Key at one time with different values is a duplicate, whatever the policy.
+        let (_, storage) = store(&root, "2026-12-11T10:00:00Z");
+        storage.put(&alice, None).unwrap();
+        let twin = world.admit(
+            &observation(id, ALICE, "2026-12-03T13:18:05Z", "99.9"),
+            SortKey::Application,
+        );
+        let Stored::Contended(contest) = storage.put(&twin, None).unwrap() else {
+            panic!("a duplicate contends");
+        };
+        assert_eq!(contest.kind, ExceptionKind::DuplicateId);
+    }
+
+    #[test]
+    fn a_version_at_an_entry_supersedes_is_stale_or_is_another_head() {
+        let root = TestDir::new("heads");
+        let world = World::new();
+        let (_, storage) = store(&root, "2026-12-11T10:00:00Z");
+        let entry = SortKey::Entry("member".to_string());
+        let object_id = allocated(1);
+        let first = world.admit(
+            &object(version(
+                object_id,
+                object_id,
+                &[],
+                ALICE,
+                "2026-12-11T09:00:00Z",
+                "Read",
+            )),
+            entry.clone(),
+        );
+        let second = world.admit(
+            &object(version(
+                allocated(2),
+                object_id,
+                &[object_id],
+                ALICE,
+                "2026-12-11T09:10:00Z",
+                "Write",
+            )),
+            entry.clone(),
+        );
+        storage.put(&first, None).unwrap();
+        assert_eq!(
+            storage.put(&second, None).unwrap(),
+            Stored::Superseded { dropped: first.clone() }
+        );
+        assert!(
+            storage.get_by_id(&object_id).unwrap().is_empty(),
+            "the dropped Version's entry is gone"
+        );
+        assert_eq!(storage.put(&first, None).unwrap(), Stored::Stale);
+
+        // A Version made from the first, concurrently with the second, is another head.
+        let third = world.admit(
+            &object(version(
+                allocated(3),
+                object_id,
+                &[object_id],
+                BOB,
+                "2026-12-11T09:05:00Z",
+                "Admin",
+            )),
+            entry,
+        );
+        let Stored::Contended(contest) = storage.put(&third, None).unwrap() else {
+            panic!("concurrent Versions contend");
+        };
+        assert_eq!(contest.kind, ExceptionKind::Heads);
+        assert_eq!(contest.winner, second, "the later signing time wins");
+        assert_eq!(storage.get(second.hash_key(), "member").unwrap(), Some(second));
+    }
+
+    /// An Observation Sequence's Descriptor, its Version at sort key `-` in its own Sequence.
+    fn descriptor(world: &World, series: BruceId) -> Item {
+        let payload = crate::records::Descriptor::builder()
+            .with_security_context(SC)
+            .with_sequence_type(crate::records::SequenceType::Observation)
+            .build()
+            .unwrap();
+        let record = crate::records::Object::builder()
+            .with_id(series)
+            .with_object_id(series)
+            .with_predecessors(Vec::<BruceId>::new())
+            .with_sequence(series)
+            .with_security_context(SC)
+            .with_author(ALICE)
+            .with_signed_at(time("2026-12-11T09:30:00Z"))
+            .with_content_type("application/json")
+            .with_payload(serde_json::to_string(&payload).unwrap())
+            .build()
+            .unwrap();
+        world.admit(&object(record), SortKey::Entry("-".to_string()))
+    }
+
+    #[test]
+    fn a_version_under_an_observation_sequence_is_found_and_then_refused() {
+        let root = TestDir::new("under-observation");
+        let world = World::new();
+        let (_, storage) = store(&root, "2026-12-11T10:00:00Z");
+        let series = BruceId::from_literal("Z-J70-000-00G");
+        let under = |n| BruceId::new_allocated(series.as_base().unwrap(), BaseId::from_u128(n));
+        let stray = |n: u128, at: &str| {
+            world.admit(
+                &object(version(under(n), under(n), &[], ALICE, at, "stray")),
+                SortKey::Application,
+            )
+        };
+        let strays: Vec<Item> = (1..=5).map(|n| stray(n, "2026-12-11T09:00:00Z")).collect();
+        for stray in &strays {
+            assert_eq!(storage.put(stray, None).unwrap(), Stored::New);
+        }
+        let clash = world.admit(
+            &observation(under(1), ALICE, "2026-12-11T09:00:00Z", "1.5"),
+            SortKey::Application,
+        );
+        assert_eq!(
+            storage.put(&clash, None).unwrap(),
+            Stored::New,
+            "an Observation is stored whatever is known"
+        );
+        assert_eq!(
+            storage.get_by_id(&under(1)).unwrap(),
+            vec![strays[0].clone()],
+            "unknown, the Version is first"
+        );
+
+        // The Descriptor's arrival says that there are strays, once, and the store knows the Sequence from then on.
+        let descriptor = descriptor(&world, series);
+        assert_eq!(storage.put(&descriptor, None).unwrap(), Stored::Strays);
+        assert_eq!(
+            storage.put(&descriptor, None).unwrap(),
+            Stored::Held,
+            "the strays are told of once"
+        );
+        assert_eq!(storage.get_by_id(&series).unwrap(), vec![descriptor]);
+
+        drop(storage);
+        let (_, storage) = store(&root, "2026-12-11T10:10:00Z");
+        assert_eq!(
+            storage.get_by_id(&under(1)).unwrap(),
+            vec![clash.clone()],
+            "its ID space is its Observations'"
+        );
+        assert_eq!(
+            storage.get_version(&under(1)).unwrap(),
+            vec![strays[0].clone()],
+            "the stray is still a Version"
+        );
+        assert_eq!(storage.get_observation(&under(1)).unwrap(), Some(clash));
+
+        // Newly admitted, a stray is refused; from a peer, which admitted it before it knew, it is held.
+        assert_eq!(
+            storage.put(&stray(6, "2026-12-11T09:10:00Z"), None).unwrap(),
+            Stored::UnderObservationSequence
+        );
+        assert!(storage.get_by_id(&under(6)).unwrap().is_empty());
+        let from_peer = stray(7, "2026-12-11T09:10:00Z");
+        assert_eq!(storage.put(&from_peer, Some("peer")).unwrap(), Stored::New);
+
+        // Compacted into the Sequences' files, the strays are read from them, and dropped through the Journal.
+        drop(storage);
+        let (_, storage) = store(&root, "2026-12-11T11:10:00Z");
+        assert!(storage.compact().unwrap());
+
+        // The resolver reads them a page at a time, and the Node drops each a resolution names.
+        let mut found = Vec::new();
+        let mut after = None;
+        loop {
+            let (page, next) = storage.versions_under(&series, after.as_deref(), 2).unwrap();
+            assert!(page.len() <= 2);
+            found.extend(page);
+            let Some(next) = next else { break };
+            after = Some(next);
+        }
+        let mut expected = strays.clone();
+        expected.push(from_peer);
+        assert_eq!(found, expected);
+        for stray in &expected {
+            assert!(storage.drop_stray(stray).unwrap());
+        }
+        assert!(!storage.drop_stray(&expected[0]).unwrap(), "a stray is dropped once");
+        assert_eq!(storage.versions_under(&series, None, 1).unwrap(), (Vec::new(), None));
+        assert!(storage.get_version(&under(1)).unwrap().is_empty());
+        assert_eq!(storage.get_by_id(&series).unwrap().len(), 1, "the Descriptor stays");
+    }
+
+    #[test]
+    fn a_sequence_is_read_a_page_at_a_time_from_its_files_and_the_journal() {
+        let root = TestDir::new("pages");
+        let world = World::new();
+        let series = BruceId::from_literal("Z-J70-000-00H");
+        let reading = |n: u128| {
+            let id = BruceId::new_allocated(series.as_base().unwrap(), BaseId::from_u128(n));
+            world.admit(
+                &observation(id, ALICE, "2026-12-11T09:00:00Z", "1.5"),
+                SortKey::Application,
+            )
+        };
+        let (_, storage) = store(&root, "2026-12-11T10:00:00Z");
+        let mut all: Vec<Item> = (1..=300).map(reading).collect();
+        for record in &all[..200] {
+            assert_eq!(storage.put(record, None).unwrap(), Stored::New);
+        }
+        drop(storage);
+        // The first 200 in the Sequence's file, the rest in the Journal.
+        let (_, storage) = store(&root, "2026-12-11T11:10:00Z");
+        assert!(storage.compact().unwrap());
+        for record in &all[200..] {
+            assert_eq!(storage.put(record, None).unwrap(), Stored::New);
+        }
+        all.sort_by(|a, b| a.sort_key().cmp(b.sort_key()));
+        let hash_key = all[0].hash_key().clone();
+
+        let mut paged = Vec::new();
+        let mut after = None;
+        loop {
+            let (page, next) = storage
+                .query_page(&hash_key, "".."\u{10FFFF}", after.as_deref(), 7)
+                .unwrap();
+            assert!(page.len() <= 7);
+            paged.extend(page);
+            let Some(next) = next else { break };
+            after = Some(next);
+        }
+        assert_eq!(
+            paged, all,
+            "every page, in sort key order, from files and Journal alike"
+        );
+
+        // A range, and the query which reads it a page at a time, past QUERY_PAGE records.
+        let (from, to) = (all[10].sort_key().clone(), all[20].sort_key().clone());
+        let (page, next) = storage
+            .query_page(&hash_key, from.as_str()..to.as_str(), None, 100)
+            .unwrap();
+        assert_eq!((page, next), (all[10..20].to_vec(), None));
+        let mut visited = Vec::new();
+        storage
+            .query(&hash_key, "".."\u{10FFFF}", &mut |record| {
+                visited.push(record);
+                Ok(Flow::Continue)
+            })
+            .unwrap();
+        assert_eq!(visited, all);
+    }
+
+    #[test]
+    fn every_record_of_an_exception_is_kept_and_found_by_its_id() {
+        use crate::exceptions::{Content, exception_record};
+        use crate::records::{Evidence, ExceptionResolution};
+        let root = TestDir::new("exceptions");
+        let world = World::new();
+        let (_, storage) = store(&root, "2026-12-11T10:00:00Z");
+        let handler = BruceId::from_literal("Z-J70-000-00S");
+        let subject = allocated(1);
+        let covers = Evidence::builder()
+            .with_id(subject)
+            .with_key(*world.alice.key())
+            .with_signed_at(time("2026-12-11T09:00:00Z"))
+            .build()
+            .unwrap();
+        let resolution = |author, at: &str, decision: &str| {
+            let content = Content::Resolution(
+                ExceptionResolution::builder()
+                    .with_covers([covers.clone()])
+                    .with_decision(decision)
+                    .build()
+                    .unwrap(),
+            );
+            let record = exception_record(
+                SC,
+                &handler,
+                author,
+                time(at),
+                ExceptionKind::DuplicateId,
+                subject,
+                content,
+            )
+            .unwrap();
+            world.admit(&record, SortKey::Application)
+        };
+        let alice = resolution(ALICE, "2026-12-11T09:10:00Z", "keep");
+        let bob = resolution(BOB, "2026-12-11T09:20:00Z", "drop");
+        assert_eq!(storage.put(&alice, None).unwrap(), Stored::New);
+        assert_eq!(
+            storage.put(&bob, None).unwrap(),
+            Stored::New,
+            "a second record of the Exception is kept beside it"
+        );
+        let found = storage.get_by_id(alice.value().id()).unwrap();
+        assert_eq!(found, vec![alice.clone(), bob]);
+
+        // Alice's Key at her signing time again, saying something else, is a duplicate.
+        let twin = resolution(ALICE, "2026-12-11T09:10:00Z", "drop");
+        let Stored::Contended(contest) = storage.put(&twin, None).unwrap() else {
+            panic!("a duplicate contends");
+        };
+        assert_eq!(contest.kind, ExceptionKind::DuplicateId);
+    }
+
     #[test]
     fn a_dated_sort_key_goes_in_its_days_file() {
         assert_eq!(date_of("2026-12-04T09:15:30Z/1000"), Some(("2026", "12", "04")));
         assert_eq!(date_of("-"), None);
         assert_eq!(date_of("00000000000000000ZJ70000001"), None);
+    }
+
+    #[test]
+    fn a_blob_is_kept_with_its_checksum_and_never_changed() {
+        let root = TestDir::new("blobs");
+        let (_, storage) = store(&root, "2026-12-18T10:00:00Z");
+        let id = BruceId::from_literal("Z-J70-000-00W");
+        assert_eq!(storage.get_blob(&id).unwrap(), None);
+        let digest = storage.put_blob(&id, b"a passport's photograph page").unwrap();
+        assert_eq!(
+            digest,
+            <[u8; 32]>::from(Sha256::digest(b"a passport's photograph page"))
+        );
+        assert_eq!(storage.put_blob(&id, b"a passport's photograph page").unwrap(), digest);
+        assert!(
+            storage.put_blob(&id, b"other bytes").is_err(),
+            "a Blob is never changed"
+        );
+        assert_eq!(
+            storage.get_blob(&id).unwrap().as_deref(),
+            Some(&b"a passport's photograph page"[..])
+        );
+        assert!(storage.hash_keys().unwrap().is_empty(), "Blobs are not Sequences");
+
+        // Bytes changed on disk no longer match the checksum beside them.
+        let (path, _) = storage.blob_paths(&storage.lock().unwrap(), &id);
+        fs::write(&path, b"a passport's photograph pagf").unwrap();
+        assert!(storage.get_blob(&id).is_err());
     }
 }

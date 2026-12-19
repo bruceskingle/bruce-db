@@ -13,7 +13,7 @@ because Replication is the part of the system which is hardest to see and easies
 It does not specify what a Node checks before it stores a replicated record, which is [perimeters.md](perimeters.md)
 Section 4.3; how a record crosses to another Domain, which is [peering.md](peering.md), whose routes and relays use the
 feed specified here; or how a store keeps its records on disk or in DynamoDB, which is [backends.md](backends.md). It
-supersedes Sections 10.3 and 11 and Appendix A.3 of [foundations.md](foundations.md), and the sections of
+supersedes Sections 10.3 and 11 and Appendix A.3 of foundations.md, and the sections of
 [design.md](design.md) on Replication and on the journal's change feed.
 
 ### 1.2. Conventions
@@ -28,7 +28,9 @@ Six properties hold throughout, each for a reason given where it bites:
 
 1. **Pull, never push.** A Node receives records by asking a peer for what follows its Cursor. Nothing is sent to a
    Node which did not ask, so a Node which is asleep, offline or behind a home router loses nothing and holds up
-   nobody. A notification that something has changed MAY be pushed, as a hint to pull sooner, never as the data.
+   nobody. A notification that something has changed MAY be pushed, as a hint to pull sooner, never as the data. The
+   one exception is a cloud store, which cannot ask: the Domain's Nodes write to it through its API, each as a writer
+   of its own Lanes (Section 7.1).
 2. **The server keeps no state about its readers.** Every request carries all that is needed to answer it, its Cursor;
    a Node never remembers who pulls from it, how far they have got, nor waits for them, for example to compact only
    what every reader has read. That works for a handful of Nodes and ties them together; this does not.
@@ -56,8 +58,8 @@ again (Section 2, property 3), which is also why a record cannot loop: one which
 
 The numbers belong to a **generation** of the store, recorded in the Node's record in the Domain's Nodes index
 (domains.md Section 6) and changed when the store is restored from a backup or rebuilt, since a restored store's
-numbers would otherwise be given again to different records. The generation and the number together are what the Node
-puts in the Index of every Version ID it assigns (bruce-id.md Section 8).
+numbers would otherwise be given again to different records. Version IDs are not made from them: a Node counts its
+Indexes under a mark of their own (backends.md Section 4.7).
 
 ### 3.2. The feed and the Cursor
 
@@ -164,12 +166,16 @@ how long, as DynamoDB's do:
 1. **Numbers in a Lane MUST be dense**: 1, 2, 3, with no gaps. A reader could be shown 90 before 89; with dense numbers
    it sees the gap, stops at 88 and tries again later, where without them it would advance to 90 and lose 89 for ever.
 2. **A Lane entry MUST be written in the same transaction as its record**, as an entry of its own beside the record,
-   not as an index over it, so that an entry can have a lifetime of its own and no update leaves a hole.
+   not as an index over it, so that an entry can have a lifetime of its own and no update leaves a hole. On DynamoDB
+   the transaction costs about four times a plain put, under a dollar for all of Smart Home's records, and spares the
+   reader any reconciliation.
 3. **Each SC MUST have a summary**, holding each writer's latest number, so that a reader asks one question to learn
    which Lanes have moved and reads only those. Each writer updates only its own entry, at most about once a second,
    outside the record's transaction, coalescing the writes between; a reader MUST tolerate an entry which lags by that
    much. A writer which restarts does not trust its summary entry: it reads each of its Lanes' highest number, one
-   small read each.
+   small read each. The summary's shape is the backend's: on DynamoDB a partition with one item per writer, on
+   Firestore one document per SC with a field per writer, since Firestore charges for each document read
+   (backends.md Appendix A.2).
 4. **Lane entries expire, and the expiry is logical.** An entry expires after a period, _recommended_ ninety days, so
    that the feed does not grow without limit. A reader MUST treat an entry as gone at its expiry, whatever the backend
    has yet deleted, and a writer MUST give each entry an expiry no earlier than the one before, so that the live part of
@@ -261,6 +267,10 @@ holding it, or, for a Shard Group, once all n have. A query into a dropped Volum
 page at a time; offline, the range is absent and shown as such. The unit is the Volume throughout, so that a Node tells
 "dropped" from "never had" without a round trip for each miss, and a Node MUST record which Volumes it has dropped.
 
+A cloud Replica is written to, not pulled from by it (Section 2): a Node with Serve writes the Domain to it through
+its API as a Client of it, as one Shard to each member of a Shard Group (protection.md Section 8.4), and a put which
+succeeds is the Replica's acknowledgement, which the device counts before it drops a Volume.
+
 A Replica cannot admit: a write always needs a Trusted Node awake (perimeters.md Section 4.3). Nor can it enforce access
 control, since it cannot be trusted to; what it hands out is protected by the SC's encryption or by Sharding.
 
@@ -284,8 +294,9 @@ same Version as the damaged line, which storing puts in its place.
 A Node MUST let a Client follow a Sequence, or an SC, from a Cursor, receiving each change once and in the Node's
 order, with the same Cursor and the same pages as a peer, and SHOULD wake a waiting Client when a change arrives rather
 than make it poll: a long poll on a device or a local service, the Lanes of the SCs the Client may read in the cloud. A
-backend MAY also use its own change stream to wake Clients, as DynamoDB Streams feeding a function does; that is an
-optimisation of the same contract, and following by Cursor MUST remain sufficient on every backend.
+backend MAY also use its own change stream to wake Clients, as DynamoDB Streams feeding a function does, every item
+of one hash key reaching one stream partition in commit order, one invocation at a time, or as Firestore's triggers
+do; that is an optimisation of the same contract, and following by Cursor MUST remain sufficient on every backend.
 
 Where several instances of one Client follow the same Sequence, for resilience, and the writes they make in response
 must be the only ones, the Owned Sequence's rule that a write names the head as its Predecessor (records.md Section 7)
@@ -324,6 +335,9 @@ For checking against the masters, this document departs from them as follows:
       a cloud store; a hint only (Section 2).
 - [ ] **Device schedules**: a way for the Nodes of a household not to do heavy work, compaction and Full Copies, at
       once.
+- [ ] **A Node holding several Domains**: a Node is named by its Principal's ID, and has a Principal in each Domain it
+      holds a store for (perimeters.md Section 2.1); whether it keeps one Journal for each Domain, each named by that
+      Domain's Principal, or one Journal named by one of them.
 - [ ] **The transport**: the HTTP shape of the feed, the Full Copy and repair between Nodes, and how a request is
       authenticated as a Principal, which the Perimeter's API document is to fix with the Clients' requests.
 

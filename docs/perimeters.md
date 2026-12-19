@@ -15,7 +15,7 @@ It does not specify what a record is or what a Notarisation holds, which is [rec
 which is [domains.md](domains.md); how two Domains come to trust each other and authenticate each other's records, which
 is [peering.md](peering.md); how records move between Nodes once admitted, which is [replication.md](replication.md); or
 keys and ciphers, which are for the Protection document. It supersedes Sections 7, 10.3 and 12.4 of
-[foundations.md](foundations.md). A worked example, a chat message admitted in one Domain and transferred to another, is
+foundations.md. A worked example, a chat message admitted in one Domain and transferred to another, is
 [example-chat.md](example-chat.md).
 
 ### 1.2. Conventions
@@ -72,7 +72,7 @@ A Trusted Node deals with three kinds of party, told apart by what they hold on 
   before it composes a submission (Section 6.2). One with a store is a **Client Node**: a Node which holds a sub-Block,
   writes records offline as pending, and submits them when it can (records.md Section 4.5), and which may replicate the
   SCs it may read, of its own Domain and of another's which its Domain receives, but admits nothing. A Client of either
-  kind talks only to its own Domain's Trusted Nodes (domains.md Rule 7). A Client submits, reads and follows. It is
+  kind talks only to its own Domain's Trusted Nodes (domains.md Rule 6). A Client submits, reads and follows. It is
   served records one at a time as the Memberships of its Principal allow, and MUST NOT be served a list of a Domain's
   Principals or of an SC's members, which are the Root SC's and the SC's own business (domains.md Section 6).
 - **A Trusted Node** holds Serve on the Root SC. It admits records, confirms their IDs, notarises them,
@@ -122,13 +122,16 @@ The Trusted Node MUST make the following checks, and MUST admit nothing if any f
 2. **Authentication.** The Author's signature verifies against the Author's current Key for the SC's CipherSuite
    (protection.md Section 4.1); a Key is current if it was valid at the Node's own time, now. Where the Author did not
    sign, the Actor's signature verifies against the Actor's current Key and the Actor holds a Delegation from the Author
-   which covers Write in the SC and is in force (domains.md Section 3.4); an Actor named beside an Author who signed,
-   the Device the Author wrote from, is recorded and not checked. The Author is a Principal of this Domain: a Foreign
-   Member submits to its own Domain (domains.md Rule 7).
+   which covers Write in the SC and is in force (domains.md Section 3.4), and the Notarisation names the Actor and the
+   Delegation's Version ID, on whose word a reader takes the Actor's signature as the Author's; an Actor named beside
+   an Author who signed, the Device the Author wrote from, is recorded and not checked. An authority never signs, so a
+   write by one is always an Actor's, and a Key for an authority is refused (domains.md Section 3.1). The Author is a
+   Principal of this Domain: a Foreign Member submits to its own Domain (domains.md Rule 6).
 3. **Authorisation.** The Author holds Write in the SC, for an SC of a peer by the copy of its Memberships in the peer's
    Peering Security Context, and is exported to that peer (peering.md Section 7.1), by its own Membership, by a
    Permission on the Root SC, or along an Edge from an SC it is in (domains.md Section 4.5). For an Owned Sequence the
-   Author is the Owning Principal and the Version's Predecessor is the Sequence's current head (records.md Section 7). A
+   Author is the Owning Principal, which needs no Write, this Node is its sequencer, and the Version is at the next
+   position after the head (records.md Section 7). A
    security record, a Membership, an Edge, a Binding, a Peering record or a change to an SC's record, is written by a
    Principal with Admin in the SC, names as its Predecessor the current head of its Object, or none for a new Object, so
    that a change written offline cannot undo one made since (records.md Section 4.5), and would not break a Rule, the
@@ -275,13 +278,13 @@ A submission which passes every check is admitted in one transaction. The Truste
    statement's bytes beside it (records.md Sections 4.2 and 4.3);
 2. stores the record, value and metadata, under its hash key and sort key, and gives it the next number in its Journal,
    so that peers pulling from this Node receive it;
-3. writes every index the record changes, in the same transaction: a Membership's reverse entry in the member's SC, a
-   Descriptor into its SC's index of Sequences, a Node's record into the Domain's Nodes, and the rest of domains.md
-   Section 6, so that no index is ever behind the records it lists, and its Record Index (records.md Section 2.7). If
-   the Record Index, or for an Observation the place its ID gives, already holds the Version ID with different
-   submission bytes, or a record of the Observation with the same Key and `signedAt` and different submission bytes, the
-   Node admits nothing and the duplicate is a Domain Exception ([exceptions.md](exceptions.md) Section 5), unless the
-   new record re-encrypts the one held (check 6).
+3. writes every index the record changes, in the same transaction: the IndexEntry, signed by this Node, which lists the
+   record in an index written beside it, a Membership's reverse entry in the member's SC, a Descriptor's entry in its
+   SC's index of Sequences, and the rest of domains.md Section 6, so that no index is ever behind the records it lists,
+   and its Record Index (records.md Section 2.7). If the Record Index, or for an Observation the place its ID gives,
+   already holds the Version ID with different submission bytes, or a record of the Observation with the same Key and
+   `signedAt` and different submission bytes, the Node admits nothing and the duplicate is a Domain Exception
+   ([exceptions.md](exceptions.md) Section 5), unless the new record re-encrypts the one held (check 6).
 
 Either all of this is done or none of it; a Node which fails part way admits nothing, and the Client, receiving no
 answer, resubmits (Section 6.2). The Node's own clock gives the Notary's time, which is what decides whether a Key or a

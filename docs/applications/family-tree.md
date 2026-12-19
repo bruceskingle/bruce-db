@@ -196,7 +196,7 @@ undoing it is a later Version, so nothing is lost.
 Questions this raises for bruce-db, to be answered with the records:
 
 - A relationship cites observations, which may be in another researcher's Domain. This raised the question of how a
-  record is found from its ID alone; the answer is the index by ID, Rule 6 (records.md Section 2.7).
+  record is found from its ID alone; the answer is the index by ID, Rule 5 (records.md Section 2.7).
 - A researcher at a record office or churchyard works offline on a phone or tablet: the Client Node of the offline
   writing design, with its own sub-Block.
 - Data is shared directly between people, each holding a copy of what they may read (Section 8), so a researcher's

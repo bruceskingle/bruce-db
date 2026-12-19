@@ -34,7 +34,7 @@ a document, the entry says which.
 - **Head**: a Version of an Object which no Version held names as a Predecessor. One head is the Object's **current
   Version**; among several, concurrent ones, the standard tie-break chooses until they are resolved.
 - **Record Index**: every Node's index from each ID it holds, a Version ID, an Object ID or an Observation's, to where
-  its record is, by which references are followed and duplicate IDs found (Rule 6, records.md Section 2.7). Every record
+  its record is, by which references are followed and duplicate IDs found (Rule 5, records.md Section 2.7). Every record
   has an entry in the model, but a Node MAY leave Observations out, since their IDs give their place. Earlier called the
   index by ID.
 - **Author**: the Principal under whose authority a Version was written; the Subject of the write.
@@ -83,9 +83,27 @@ a document, the entry says which.
 - **Security Context (SC)**: a set of Principals with permissions, within which Objects are held. Every Object is in
   exactly one.
 - **Root SC**: a Domain's own Security Context, an ordinary one named in the Domain's record, which holds the Domain's
-  records. A Permission held on it is held on every Security Context in the Domain.
-- **Principal's SC**: the Security Context each Principal has of its own, with the Principal's ID, holding its
-  Memberships and what it keeps for itself; its public records are in the Public SC.
+  record and its own. A Permission held on it is held on every Security Context in the Domain, so nothing anyone might
+  need to reach is kept in it (domains.md Section 6).
+- **Directory SC**: the SC, made at Founding, which holds the Domain-wide indexes, its SCs, Principals, Nodes, Bindings,
+  Peerings and Foreign Principals, so that reading them needs no Permission on the Root SC.
+- **Nodes SC**: the SC, made at Founding, of which every Node of the Domain is a member, holding the Domain's
+  sub-Blocks and their Proposals (domains.md Section 2.2).
+- **Exceptions SC**: the SC, made at Founding, which handles the Domain Exceptions of every SC which leaves its own to
+  it (exceptions.md Section 3.1).
+- **Principal's SC**: the ordinary Security Context each Principal has of its own, named in its record, which it reads
+  and writes by a Membership, holding its Memberships' reverse entries and what it keeps for itself; its public records
+  are in the Public SC.
+- **Authority**: a Principal in whose name others act, such as a corporation's treasury, which holds no Keys and signs
+  nothing; its Actors write in its name under Delegations which those who govern it write (domains.md Section 3.1).
+- **Attestation**: what one Principal, its **issuer**, says about a Principal, its **subject**, perhaps itself, as
+  claims, kept in an SC's **directory**, whose members are its audience; it cites what the issuer did and lists the
+  documents checked, and MAY carry images, the issuer's standing and the revocation list which may name it; it carries
+  no Keys (domains.md Section 3.6).
+- **Revocation list**: an issuer's optional list of the Attestations it has revoked, each named by its Object ID, best
+  effort or maintained (domains.md Section 3.6).
+- **DirectoryInfo**: an Attestation by a Principal about itself, for one audience; a Principal has one in the Public SC
+  and as many others as it has audiences.
 - **Owner**: a Principal with Admin on a Domain's Root SC.
 - **Founding**: making a Domain and its first Owner in one operation, on one Trusted Node.
 - **PrincipalType**: user, a person, or system, a program; nothing else.
@@ -102,9 +120,10 @@ a document, the entry says which.
   computer or phone an encrypted COSE file whose key the platform protects, on a capture device its NVS.
 - **Actor** and **Subject**: an operation is performed by its Actor, the Principal executing it, on behalf of its
   Subject, the Principal whose authority is used. They MAY be the same Principal.
-- **Delegation**: a record signed by a Subject which permits a named Actor to act in its name with named Permissions
-  when the Subject is away or did not approve the action itself; a person signs with the Key of the Device they use,
-  and a machine acting on its own account acts as its own Node.
+- **Delegation**: a record which permits a named Actor to act in its Subject's name with named Permissions, signed by
+  the Subject, for a machine acting while its person is away or did not approve the action, or written by an Admin of
+  an authority's SC, for a person acting for the authority; a person signs with the Key of the Device they use, and a
+  machine acting on its own account acts as its own Node.
 - **Permission**: one of **Read**, **Write**, **Admin**, **Replicate** and **Serve**, each independent of the others.
 - **Membership**: a record in a Security Context stating that a Principal, or another Security Context, is a member of
   it with a set of Permissions; one per member, named by the Compound ID of the two, its history its Versions.
@@ -126,11 +145,11 @@ a document, the entry says which.
   that Domain exports the Principal (peering.md Section 7). It reads and writes through its own Domain's Trusted Nodes.
 - **Export**: a Domain's decision that one of its Principals may be a Foreign Member of a peer's SCs, by the External
   Principals Policy, by default and per peer, and per Principal by an **Export record** in the Peering Security Context;
-  an exported Principal's **public records**, its record, Keys, Devices, Delegations and profile, replicate to the peer
-  (peering.md Section 7.1).
+  an exported Principal's **public records**, its record, Keys, Devices, Delegations and DirectoryInfo for the Domain,
+  replicate to the peer (peering.md Section 7.1).
 - **Owning Domain**: the Domain whose SC a record is in, which its hash key names (records.md Sections 4.4 and 8).
 - **Public SC**: the SC which holds every Principal's public records, which every Principal of the Domain reads without
-  a Membership, each writing only its own (Rule 8), and which crosses to a peer only filtered by export (domains.md
+  a Membership, each writing only its own (Rule 7), and which crosses to a peer only filtered by export (domains.md
   Section 4.9).
 - **Rule**: a property which bruce-db makes true in every Domain and which no Policy can change.
 - **Policy**: a named meaning with a well-known ID, published as a record by bruce-db in the Registry Domain,
@@ -157,7 +176,7 @@ a document, the entry says which.
 - **Peering**: the bilateral agreement between two Domains to exchange a Security Context and those reachable from it,
   each Domain holding its own record of it, and saying whether Shared Secret protects the hops between them
   ([peering.md](peering.md)).
-- **Card**: what one person gives another to be known to them: a Principal's record and Keys, its display name, and
+- **Card**: what one person gives another to be known to them: a Principal's record and Keys, its DirectoryInfo, and
   its Domain's record with its Blocks and endpoints; exchanged by any means, checked by fingerprint.
 - **Pool**: the pre-shared key material two Domains hold under a Peering with Shared Secret, consumed and never reused.
 - **Relay**: a Replica on a Peering's route, holding the records or one Shard of each and serving them by Cursor,
@@ -186,7 +205,7 @@ a document, the entry says which.
   Owner or the application to resolve: bruce-db's own kind of record, named by a Type 9 ID, whose state is worked out
   from all its **reports** and **resolutions** (Section 3). Earlier, a fault was an **Incident**.
 - **Exceptions parent**: the SC, named when an SC is made, whose handler handles the SC's Domain Exceptions where it
-  does not handle its own; it MUST hold Admin on the SC (exceptions.md Section 3.1).
+  does not handle its own; it gives no Permission on the SC (exceptions.md Section 3.1).
 - **Quarantine**: records kept and served to nobody as what they claim to be, while a Domain Exception about them is
   open (exceptions.md Section 4).
 

@@ -13,7 +13,7 @@ they flow between Security Contexts, how oversight is given, and which indexes a
 It does not specify how a record enters a Domain, which is [perimeters.md](perimeters.md); how two Domains come to trust
 one another, which is [peering.md](peering.md); or the keys a Security Context's members hold and how its records are
 protected, which is for the Protection document. It supersedes Sections 2.3, 2.4, 5, 6, 9 and 12.5 of
-[foundations.md](foundations.md), and Section 2.6 of it in so far as that concerns Foreign Members.
+foundations.md, and Section 2.6 of it in so far as that concerns Foreign Members.
 
 ### 1.2. Conventions
 
@@ -47,32 +47,54 @@ Domain only through a Peering.
 
 The Domain's own ID is a Type 0 ID in its Block, allocated at Founding before anything else. By convention it is the
 Block's first ID, the Prefix followed by zeros, so that the Domain is found from its Block and the Block from the
-Domain; the Block's second ID, the Prefix followed by zeros and a final `1`, is the founding Owner's Principal; and
-its third, ending in `2`, is the Root SC (Sections 2.3 and 2.4). The Registry Domain shows the convention:
-`1-000-000-000`, `1-000-000-001` and `1-000-000-002`.
+Domain; the Block's second ID, the Prefix followed by zeros and a final `1`, is the founding Owner's Principal; its
+third, ending in `2`, is the Root SC (Sections 2.3 and 2.4); its fourth, ending in `3`, the Public SC (Section 4.9); its
+fifth, ending in `4`, the Root SC's Domain Exceptions Sequence (exceptions.md Section 3.1); its sixth, ending in `5`,
+the founding Owner's own SC (Section 3.3); its seventh to tenth, ending in `6` to `9`, the Directory SC, the Nodes SC,
+the Exceptions SC and the Exceptions SC's Domain Exceptions Sequence (Section 6); and its eleventh and twelfth, ending
+in `A` and `B`, the Domain's sub-Blocks and their Proposals (below). The Registry Domain shows the convention:
+`1-000-000-000` to `1-000-000-00B`. These lie in the Block's first sub-Block, its Prefix followed by zeros, which is
+kept for them and never granted to a Node.
 
 A Domain sub-allocates its Block to the Nodes which write, its Trusted Nodes and its Client Nodes (perimeters.md Section
-3), each of which issues IDs from a sub-Block of its own, so that no two Nodes of the Domain can issue the same ID
-without any coordination between them, and a Client Node can write offline (records.md Section 4.5). Which sub-Block
-each Node holds is recorded in the Node's record in the Domain's Nodes index (Section 6), in the Root SC, and every
-Trusted Node of the Domain reads it: a Perimeter admits a record from its own Domain only if the Base ID of its Absolute
-ID lies in the sub-Block of the Node which issued it. A Node spends its sub-Block on the Entities it makes; its
-Versions take Type 1 Version IDs, a Base ID of its own with an Index it allocates (records.md Section 2.1), so that a
-sub-Block of a few thousand IDs lasts most Nodes their lives. A Domain with one Trusted Node MAY give it the whole
-Block. Sub-allocation within a Domain is the Domain's own affair and is never recorded in the Registry, which records
-Holders and nothing below them.
+3), each of which issues IDs from sub-Blocks of its own, so that no two Nodes of the Domain can issue the same ID
+without any coordination between them, and a Client Node can write offline (records.md Section 4.5). Which Node holds
+which sub-Block is recorded in the **Domain's sub-Blocks**, an Owned Sequence in the Nodes SC (records.md Section 7),
+whose Versions, the **grants**, each grant a Prefix to a Node or withdraw one, in one order which every Trusted Node
+reads: a Perimeter admits a record from its own Domain only if the Base ID of its Absolute ID lies in a sub-Block
+granted to a Node and not withdrawn. Its Owning Principal and its sequencer, the one Trusted Node which admits its
+Versions, are the founding Node, so that a sub-Block is never granted twice. A Node spends its sub-Blocks on the
+Entities it makes; its Versions take Type 1 Version IDs, a Base ID of its own with an Index it allocates (records.md
+Section 2.1), so that a sub-Block of a few thousand IDs lasts most Nodes their lives. A Domain with one Trusted Node MAY
+give it the whole Block, less its first sub-Block. Sub-allocation within a Domain is the Domain's own affair and is
+never recorded in the Registry, which records Holders and nothing below them.
+
+A Domain is meant to have several Nodes replicating it, its Trusted Nodes and its capture devices, say, so that a Node
+which is lost is replaced by a new one filled from the others. A Domain with a single Node is vulnerable to losing data:
+if its store is lost, so is whatever it held that no Replica or Client holds. Such a Domain can, though, simply be
+restored from a backup under the Node it was, since the IDs it would issue again named only records lost with the store,
+provided no copy of them went elsewhere: to a peer Domain through a Peering, or to a Client which holds IDs it was given
+and has not used.
 
 Running out is rare but real, so the lifecycle of a Block is complete, and every step of it is a record:
 
-- **Granting a sub-Block** is a new Version of the Node's record, written with Admin on the Root SC. A Node MUST NOT
-  issue from a sub-Block before that Version is admitted. A Client Node is granted one when it is enrolled, which is
-  the one time it must reach a Trusted Node before it can write.
-- **A new generation takes a new sub-Block.** A store which is restored or rebuilt has a new generation, and its index
-  by ID lacks whatever was issued after the copy it was restored from; a Node MUST NOT issue from a sub-Block granted
-  to an earlier generation of its store, and asks for a new one (records.md Section 2.7).
-- **A Node that needs more** writes a Proposal to the Nodes index (records.md Section 7) when half of its sub-Block is
-  used. The decider acting for an Owner grants the next free sub-Block; in a household the decider is the application
-  under a Delegation, so nobody is asked, and an enterprise MAY make it a person.
+- **Granting a sub-Block** is a Version in the Domain's sub-Blocks, at the next position after its head, which only its
+  sequencer admits; the Perimeter refuses a grant of a Prefix outside the Domain's Blocks, within a Block's first
+  sub-Block, or overlapping one held. A Node MUST NOT issue from a sub-Block before its grant is admitted. A Client Node
+  is granted one when it is enrolled, which is the one time it must reach a Trusted Node before it can write.
+- - **A lost Node is replaced, never restored.** A store restored from a backup or rebuilt lacks whatever its Node
+  issued after the copy it came from, and its ID marks may be behind (bruce-id.md Section 8), so it comes back as a new
+  Node, with a Principal, Keys and a sub-Block of its own, granted as any is, and fills itself by Replication. The old
+  Node's sub-Block is withdrawn by a new Version of its record, after which the Perimeter admits nothing new under it
+  (perimeters.md Section 4.1).
+- **A Node that needs more** asks when half of what its sub-Blocks hold is spent, and issues from the new one only once
+  the old are used up, so that the grant has the other half's time to reach every Node. A Node which is the sequencer
+  grants itself the next free sub-Block, as long as its first; any other writes a sub-Block request, a Proposal to the
+  Domain's sub-Blocks (records.md Section 7), which the sequencer answers with a grant citing it. The decider is
+  bruce-db's own code on the sequencer, so nobody is asked; an enterprise MAY put a person in its place. The sequencer
+  must be running for a sub-Block to be granted (Section 8). Each Node does this in its upkeep, which its host runs on a
+  timer: the sequencer answers the requests waiting, and a Node asks only while it has no request of its own waiting. A
+  Node whose sub-Blocks are all used up still starts, issuing nothing until its grant arrives.
 - **A Domain that needs more** asks the Registry to widen its Block within its Reservation (bruce-id.md Section 7.2)
   when half is used, which an Owner does, since the Registry's process requires a person; or, under a Private range,
   chooses a further Prefix. Either way the Domain first announces to its peers that it is seeking the range, and
@@ -109,11 +131,24 @@ changing a record in the Root SC is Admin on the Root SC.
 
 Founding makes a Domain and its first Owner in one operation, on one Trusted Node: the founder's Keys first, then the
 Domain's ID, the Block's first, and the Root SC's, its third, then the Root SC's record, then the Domain's record naming
-it, then the founder's Principal, the Block's second ID, in the Domain with its Membership as Admin of the Root SC, and
-the Node's own record with its sub-Block. The founding Node notarises all of it. Every Domain is founded; a copy, a
-demonstration or a test is founded too, by a throwaway founder whose Key is kept with it. There is no unfounded state.
-The Founding also makes the Domain's Public SC (Section 4.9), which the Domain's record names, and the founder's and the
-founding Node's public records are in it.
+it, then the founder's Principal, the Block's second ID, in the Domain with its Membership as Admin of the Root SC and
+its own SC, the Block's sixth ID (Section 3.3), and the Node's own Principal, SC and record. The founding Node notarises
+all of it. Every Domain is founded; a copy, a demonstration or a test is founded too, by a throwaway founder whose Key
+is kept with it. There is no unfounded state. The Founding also makes the Domain's Public SC (Section 4.9), which the
+Domain's record names, and the founder's and the founding Node's public records are in it, among them the founder's
+DirectoryInfo, with the name the founder gave, and the founder's statement naming the Node (Section 3.6). It makes the
+Directory, Nodes and Exceptions SCs, which keep what is Domain-wide out of the Root SC (Section 6), with the Node a
+member of the Nodes SC, and in the Nodes SC the Domain's sub-Blocks and their Proposals, whose first Version, written by
+the Node, grants it its sub-Block (Section 2.2). Beside each record which an index lists by an IndexEntry (Section 6),
+the founding Node writes the entry straight after it, as its Author, as the Perimeter does later: the seven SCs in the
+Domain's SCs, the founder and the Node in the Domain's Principals, the two sub-Block Sequences in the Nodes SC's
+Sequences, and the reverse entries of the founder's and the Node's Memberships, sixteen in all, with the sub-Block's
+ninth to 24th IDs. The Node issues every ID it gives out from its sub-Block in order, under a high-water mark
+(bruce-id.md Section 8): the Founding's IDs are fixed by design, and the Node claims each in turn from its counter, so
+that its first ID mark, its reservation of the sub-Block's first 128 IDs, written at the end of the Founding, covers
+them. With it is the mark of the first 128 Type 1 IDs it allocates under its own Base ID, for later Versions (records.md
+Section 2.6), so that a running Node finds both. The Node stores the Founding as one batch (backends.md Section 4.2),
+whole or not at all.
 
 Every record written in the Founding is in force from the time it was admitted, as every later record is (perimeters.md
 Section 4.1), so that no Key is ever current before it was made. Data kept before the Domain existed is brought in as
@@ -130,15 +165,13 @@ The Rules are the properties bruce-db makes true in every Domain, which no Polic
    and a Perimeter MUST refuse it.
 3. Every Principal is contained in exactly one Domain, named in its record.
 4. Every Object is in exactly one SC, through its Sequence, and a Sequence's SC is permanent (records.md Section 5.5).
-5. Every Principal has an SC of its own, identified by the Principal's ID, on which it holds Read and Write without a
-   Membership record (Section 3.3).
-6. Every Node keeps a Record Index of the records it holds, which MAY leave out Observations, MUST NOT issue an ID it
+5. Every Node keeps a Record Index of the records it holds, which MAY leave out Observations, MUST NOT issue an ID it
    holds, and MUST NOT admit a record whose ID it holds with different content, unless the record declares under its
    Author's signature that it re-encrypts the one held; a duplicate ID found at any time is a Domain Exception, never
    resolved by dropping a record (records.md Section 2.7, exceptions.md Sections 2.3 and 5).
-7. A Client talks only to its own Domain's Trusted Nodes: its reads of another Domain's SCs, and its writes into them,
+6. A Client talks only to its own Domain's Trusted Nodes: its reads of another Domain's SCs, and its writes into them,
    pass through its own Domain's Perimeter (peering.md Section 7.2).
-8. Every Principal of a Domain holds Read in the Domain's Public SC, and Write to its own public records there, without
+7. Every Principal of a Domain holds Read in the Domain's Public SC, and Write to its own public records there, without
    a Membership record (Section 4.9).
 
 Nothing else is a Rule. In particular, the Owners' sight of their Domain is a choice: a household gives its Owner Read
@@ -157,9 +190,16 @@ group might use both: a Domain for each legal entity, and SCs for its divisions,
 
 ### 3.1. What a Principal is
 
-A Principal is an actor, contained in exactly one Domain. Its PrincipalType is **user**, a person, or **system**, a
-program: a device, an installation of an application, or a service; and nothing else. What sort of system a Principal
-is, a device or an application, is said of it in its records, not part of its type.
+A Principal is an actor, contained in exactly one Domain. Its PrincipalType is **user**, a person; **system**, a
+program: a device, an installation of an application, or a service; or **authority**, a body in whose name others act,
+such as a corporation, its treasury or a professional body's register; and nothing else. What sort of system or
+authority a Principal is, a device or an application, a treasury or a register, is said of it in its records, not part
+of its type.
+
+An authority holds no Keys and signs nothing: a Perimeter refuses a Key for one. It acts only through Actors, the people
+and machines holding its Delegations (Section 3.4), so that what is written in its name is always signed by someone in
+particular, and survives them: a mandate a treasurer signed for the treasury is the treasury's after the treasurer has
+gone. Its Delegations are written by those who govern it, the Admins of its own SC (Section 3.3), or an Owner.
 
 A Principal is not an application. A user Principal is a person acting within one Domain, and may be used by every
 application which keeps data in that Domain: one Principal in a household's Domain serves every application its owner
@@ -199,17 +239,24 @@ where a Peering adds it, protects the hop and replaces no signature.
 
 ### 3.3. The Principal's SC
 
-Every Principal has an SC of its own, with the Principal's ID (Rule 5), holding its Memberships as the reverse of the
-SCs' Memberships, and whatever the Principal keeps for itself. The Principal reads and writes it, and the Domain's Serve
-and Replicate Nodes hold it by Rule 1. Its Memberships are not served outside the Domain, since they would show which
-SCs the Principal is in and so where a Chinese Wall runs.
+Every Principal has an SC of its own, an ordinary SC with an ID of its own, made with the Principal and named in its
+record, holding the Principal's Memberships as the reverse of the SCs' Memberships, and whatever the Principal keeps for
+itself. The Principal holds Admin, Read and Write in it by an ordinary Membership, written when the SC is made, so that
+the SCs it makes under it are its own (Section 4.1); an authority's governors hold Admin there (Section 3.1), and a Node
+keeps in its own the high-water mark of the IDs it issues (backends.md Section 4). Being ordinary, it is configured as
+any SC is: it MAY be encrypted, though the Memberships' reverse entries, which the Perimeter writes, are System Entities
+in the clear. The Domain's Serve and Replicate Nodes hold it by Rule 1. Its Memberships are not served outside the
+Domain, since they would show which SCs the Principal is in and so where a Chinese Wall runs. An earlier version of this
+document made it a Rule that every Principal had an SC identified by the Principal's own ID, in which it held Read and
+Write without a Membership, which gave the Principal's record and the SC's record one ID once the public records had
+moved to the Public SC.
 
 A Principal's **public records**, its record, its Devices, its Keys, signing and wrapping, the Delegations it has
-granted and its profile, are in the Domain's Public SC (Section 4.9), where every Principal of the Domain reads them
-(Rule 8), so that any Client can verify a colleague's signature, and from which they cross to each peer Domain to which
-the Principal is exported (peering.md Sections 4.1 and 7.1). The Principal writes its own; an Owner changes its record,
-to revoke it say, by Admin on the Root SC. An earlier version of this document kept them in the Principal's own SC,
-whose record was the Principal's record.
+granted and its DirectoryInfo for the Domain (Section 3.6), are in the Domain's Public SC (Section 4.9), where every
+Principal of the Domain reads them (Rule 7), so that any Client can verify a colleague's signature, and from which they
+cross to each peer Domain to which the Principal is exported (peering.md Sections 4.1 and 7.1). The Principal writes its
+own; an Owner changes its record, to revoke it say, by Admin on the Root SC. An earlier version of this document kept
+them in the Principal's own SC, whose record was the Principal's record.
 
 ### 3.4. Actor, Subject and Delegation
 
@@ -218,15 +265,23 @@ authority is used. A request names both. When a person acts, on any of their Dev
 Key of that Device, which is the person's own, and no Delegation is involved: the Device is named as Actor beside the
 Author for the audit trail, since it is what the Perimeter talked to, and nothing rests on it. What a machine does
 on its own account, polling, replicating, notarising, its Node does as itself, both Actor and Subject, as a device
-does. A Delegation is needed only for a machine acting in the person's name while the person is away or did not
-approve the action, as when an application carries out later a change its user scheduled: then the Actor alone signs,
-and names a Delegation.
+does. A Delegation is needed where the Actor is not the Subject: for a machine acting in a person's name while the
+person is away or did not approve the action, as when an application carries out later a change its user scheduled;
+and for a person or a machine acting for an authority (Section 3.1), which never signs. Then the Actor alone signs, and
+names itself as Actor; the Author is the Subject. The `actor` field therefore says one of two things, told apart by
+whose Key signed: the Device the Author wrote from, recorded and not checked, where the Author signed; or the Principal
+which signed in the Author's name, checked against its Delegation, where it did.
 
-A Delegation is a record in the Subject's SC, signed by the Subject, which permits a named Actor to act for it with a
-named set of Permissions, which MUST NOT include Admin. It ends when the Subject revokes it or when the Subject's
-Membership in the SC concerned ends, whichever is first. Its Object ID is the Compound ID of the Subject and the Actor
-(records.md Section 2.2), so a Subject has one Delegation to each Actor, changed and revoked by new Versions. The Author
-of a Version (records.md Section 3.1) is its Subject; the Actor is recorded beside it.
+A Delegation is one of the Subject's public records (Section 3.3), which permits a named Actor to act for it with a
+named set of Permissions, which MUST NOT include Admin, in the SCs it names, or in every SC the Subject is in where it
+names none. A person's or a system's Delegation is written by the Subject, or by an Owner; an authority's, by an Admin
+of the authority's SC or an Owner. It ends when it is revoked or when the Subject's Membership in the SC concerned ends,
+whichever is first. Its Object ID is the Compound ID of the Subject and the Actor (records.md Section 2.2), so a Subject
+has one Delegation to each Actor, changed and revoked by new Versions. The Perimeter admits a write signed by an Actor
+only under a Delegation from its Author in force for the SC, and its Notarisation names the Actor and the Delegation's
+Version (perimeters.md Section 4.1), so that a reader in any Domain takes the Actor's signature as the Author's on the
+Notary's word, without holding the Delegation. A write admitted under a Delegation stays valid when the Delegation
+ends, as a contract does when its signatory leaves; the Subject withdraws or revokes what it no longer stands by.
 
 ### 3.5. Foreign Members
 
@@ -241,6 +296,91 @@ holding Domain's, under its ID in the hash key (peering.md Section 7.2); the For
 records among them, are its own Domain's, and the holding Domain keeps the copies the Peering brings it under that
 Domain's ID, so that a Node tells its own records from copies by the first part of the key.
 
+### 3.6. The directory: DirectoryInfo and attestations
+
+What is said about a Principal is an **Attestation**: a record by its Author, the **issuer**, about a Principal, its
+**subject**, kept in an SC's **directory**, an index of the Kind `directory` (Section 6), at the sort key of its
+subject, its issuer and the issuer's **label** for it, such as `friends`. The subject of an Attestation is the Principal
+it is about, as the Subject of an action is the Principal in whose name it is taken (Section 3.4): the two are of
+different things and do not meet. The SC is the Attestation's audience: who reads it is who may read the SC, and since a
+record's SC is fixed by its signature (Rule 4), an Attestation for another audience is another record in another SC. It
+is dated by its signing time, which is when the issuer made it, and only the issuer writes its Versions, withdrawing it,
+where it still can, by a Version saying so.
+
+An Attestation says what it says as **claims**, each a claim name, an ID (bruce-id.md Section 6.5), and a value, written
+as the document it was read from writes it, or as the issuer writes it where none did; a code names the system it is in,
+such as ICAO 9303's `GBR` or ISO 3166-2's `US-CA`. It cites the Policy which says what the issuer did to make it
+(Section 5.1), and lists the **documents checked**: each a document Policy, which says what kind of document it is and
+what it holds, the jurisdiction which issued it as a code in the system the document uses, the issuing authority as
+printed, such as `Woking Borough Council`, and the dates from and until which the document is valid, where it has them.
+An issuer MAY add a date after which the Attestation is not to be relied on, as an employer reissuing its staff's passes
+yearly might, which is the issuer's own assertion, separate from the documents' dates and from the record's expiry,
+which deletes it. An Attestation MAY carry images, as Blobs bound by the digests of their bytes, and the issuer's
+standing whole, with its Notarisations, as its **basis**, such as a professional body's attestation of the issuer. It
+carries no Keys: a Key which came with the record would be the issuer's Domain's word for itself, and would show only
+that whoever made the record held it, not who they are.
+
+There are four uses:
+
+- **DirectoryInfo** is an Attestation by a Principal about itself: what it tells one audience about itself. A Principal
+  makes as many as it has audiences, with different claims in each: a name and an email address in the Public SC, which
+  every Principal of the Domain reads and which crosses to peers with its other public records (Section 3.3, peering.md
+  Section 4.1); a nickname and a phone number in a family's SC; a job title in a team's. The Perimeter admits a
+  DirectoryInfo from its subject into any SC in which it holds Write, and into the Public SC only from it, an Admin of
+  the Public SC or an Owner (Section 4.9).
+- **An attestation its subject holds** is one by another Principal, kept in an SC its subject controls, to help its
+  subject, who decides who reads it. A solicitor checks Alice's identity in person against her passport and her driving
+  licence, and makes a statement for each claim she may want to show on its own, since a statement is shown whole: her
+  legal name, her date of birth, that she is over 18, her address, and that a photograph is of her, each citing the
+  identity check's Policy and listing both documents; and, for each document, a statement carrying its image, citing
+  the Policy for a copy of a document seen, with its number and what else it shows as claims. Checks made otherwise are
+  statements of their own under their own Policies: a phone number which the solicitor rang and Alice answered, an
+  email address to which the solicitor sent a code which Alice gave back. Alice makes an SC for each statement, or for
+  the few she will always show together, since an SC is what is shared, encrypted, since they hold personal data
+  (protection.md Section 6), and of which she is Admin; gives the solicitor Write in it, as a Foreign Member under a
+  Peering where the solicitor is of another Domain (Section 3.5); and ends that Write once the statement is written. To
+  prove her age to a shop she gives it Read in the SC holding the statement that she is over 18, and nothing else, and
+  ends it when she chooses; she removes a statement by deleting its SC. The solicitor controls what it says, and keeps
+  in their own Domain whatever record of it their profession requires. Sharing has the limit all sharing has: the shop
+  keeps the copy it read (peering.md Section 8.2).
+- **A statement in the issuer's own SC** is about a subject who need not be its member and has no part in it: a
+  corporation's directory of its workers, issued by an authority (Section 3.1) and signed in its name by whoever keeps
+  it, a professional body's register of those it has admitted, a list of those
+  authorised for a purpose. It is the issuer's, entirely; what its subject may require of the issuer, to correct or
+  remove it, is a matter of law between them, not of bruce-db, which makes such a statement accountable, signed by its
+  issuer and citing what kind of claim it is, and does nothing to make it true. A corporation's directory says that a
+  worker's legal name is `Skingle, Bruce James`, and the worker's DirectoryInfo that their preferred name is `James`;
+  the two stand side by side, and an application chooses by purpose, the first for a disciplinary letter and the second
+  for an email's greeting.
+- **A list shared with a peer** is a directory SC which a Peering covers: those of a corporation's workers it authorises
+  to execute foreign exchange trades with a bank, and another of those authorised for the trades' middle office, each
+  an Attestation whose claim is the purpose and which cites the corporation's mandate. The bank receives each list by
+  Replication, its additions and withdrawals as they are made, and MAY bind a Policy under which its Perimeter refuses a
+  trade whose Author the corporation's list does not, at the time, authorise for that purpose. Those listed are exported
+  to the bank (peering.md Section 7.1), so that their signatures can be checked.
+
+**Status.** Whether an Attestation is still good, as a passport gate asks the passport's authority, is the issuer's to
+say, if it offers to. An issuer which does keeps a **revocation list**, a Sequence of the Kind `directory` in one of its
+SCs, whose ID is a Type 0 ID. An Attestation it may revoke has a Type 0 Object ID, and names the list and the list's
+Policy, which says what a verifier may conclude from it: **best effort**, under which the issuer may revoke it and will
+then list it, and an Attestation not listed may nonetheless no longer be good; or **maintained**, under which the issuer
+keeps the list current, and an Attestation not listed is to be taken as good (Section 5.1). To revoke one, the issuer
+adds a Revocation naming the list and the Attestation's Object ID, at that Object ID in the list, whose ID is the
+Compound ID of the two (bruce-id.md Section 4.2, Type 8), so that a verifier holding the Attestation finds its
+Revocation by the two IDs alone, and the Revocation says nothing of its subject. An Attestation which names no list
+offers none: it is good as signed, until any date it gives, and its issuer promises nothing more. Who may read a
+revocation list is open (Section 8).
+
+A verifier checks an Attestation as it checks any record: the issuer's signature and its Notarisations, against Keys the
+verifier already holds, from its own Domain or under a Peering, and its status where it has one. One signed by a Key the
+verifier does not hold cannot be checked, and nothing follows from it, good or bad, until the verifier has the Key from
+a source it trusts; how a verifier with no Peering with the issuer's Domain comes to trust its Keys, by a chain of
+Attestations each binding the Keys below it, is open (Section 8). Whether the issuer is who it claims to be and is
+competent to check what it checked, the verifier judges from its basis and from what the issuer's authority says, such
+as its register; which issuers, Policies and bases it accepts is its own choice. An Attestation in an encrypted SC
+cannot be read by the Nodes which hold it, so they check nothing of its claims or documents against their Policies: the
+issuer's application does when it writes, and the verifier's when it reads.
+
 ## 4. Security Contexts
 
 ### 4.1. Definition
@@ -250,10 +390,18 @@ Every Object is in exactly one SC, through its Sequence (Rule 4), and an SC name
 everything within it follows, and one ConflictResolutionPolicy, which says whether Observations from different Keys are
 settled by the standard tie-break or put to a person (records.md Section 6.4). Its record also says whether it handles
 its own Exceptions, in a Domain Exceptions Sequence it names, or names an exceptions parent, fixed when it is made,
-which MUST hold Admin on it, and whose handler handles its Exceptions too; the Root SC always handles its own
+whose handler handles its Exceptions too, which gives it no Permission on the SC; the Root SC always handles its own
 ([exceptions.md](exceptions.md) Section 3.1). It is not an application: bruce-db neither knows nor checks which
 application uses which SC. An application MAY keep SCs of its own, as a convention it uses to find them, not a
 requirement of bruce-db.
+
+Every SC but the Root SC is made under a **parent**, an SC its record names, fixed when it is made. Anyone may make an
+SC, but MUST hold Admin in its parent, and the Perimeter refuses an SC's first record from anyone else. The parent is
+an Edge (Section 4.4) which grants every Permission and needs no Membership record: what a Principal holds in the
+parent it holds in the SC, so that whoever made it administers it, as do the parent's other Admins, and an SC made in a
+Principal's own SC is that Principal's (Section 3.3). The parents make a tree with the Root SC at its root, since every
+SC's parent existed before it; Edges written as Memberships add more parents, with the Permissions they state, and
+loops. A Domain's own SCs, the Public SC and each Principal's own SC among them, are made under the Root SC.
 
 ### 4.2. Permissions
 
@@ -293,12 +441,12 @@ is the **child**: Permissions flow from parent to child, and a Principal with Pe
 child, the intersection of its Permissions in the parent and the Edge's Permissions, and so on down any chain of Edges.
 
 Every chain of Edges starts at the Root SC. By Rule 1 a Permission on the Root SC is effective on every SC in the
-Domain, so the Root SC is the parent of every SC, whether or not an Edge is written, and the SCs are a tree with the
-Root SC at its root. The tree has loops: an SC MAY join an SC above it, or two SCs each other, and the graph is drawn
-as a tree with loops rather than as an arbitrary graph. Loops are safe because of the intersection: going round a loop
-can only remove Permissions, never add them; without it, two Edges in a loop could lift a member of one SC to the
-Permissions the other grants. The intersection is also what makes groups safe to use: a team SC whose leads hold Admin
-in it can be given Read in a project SC without its leads holding Admin there.
+Domain, and every SC's chain of parents, which its record names (Section 4.1), ends there, so the SCs are a tree with
+the Root SC at its root. The tree has loops, from the Edges written as Memberships: an SC MAY join an SC above it, or
+two SCs each other, and the graph is drawn as a tree with loops rather than as an arbitrary graph. Loops are safe
+because of the intersection: going round a loop can only remove Permissions, never add them; without it, two Edges in a
+loop could lift a member of one SC to the Permissions the other grants. The intersection is also what makes groups safe
+to use: a team SC whose leads hold Admin in it can be given Read in a project SC without its leads holding Admin there.
 
 A household's Domain, for example, with an application installed and an auditor given sight of everything:
 
@@ -344,9 +492,9 @@ the Wall or the Peering's coverage first.
 ### 4.5. Evaluating Permissions
 
 Permissions are read, not derived. What a Principal may do in an SC is its own Membership there, plus whatever it holds
-on the Root SC, plus what flows along Edges from the SCs it is in: a few reads, bounded by the graph's depth, never a
-walk over the Domain. The validity of each record was decided when the record was admitted, so that an access decision
-is a read of the current records and never a replay of history.
+on the Root SC, plus whatever it holds in the SC's parent (Section 4.1), plus what flows along Edges from the SCs it is
+in: a few reads, bounded by the graph's depth, never a walk over the Domain. The validity of each record was decided
+when the record was admitted, so that an access decision is a read of the current records and never a replay of history.
 
 ### 4.6. Oversight
 
@@ -384,10 +532,11 @@ ending. Its contents and messages are specified in [peering.md](peering.md) Sect
 ### 4.9. The Public SC
 
 Every Domain has a **Public SC**, made at its Founding and named in the Domain's record, in which every Principal of the
-Domain holds Read, and Write to its own public records, without a Membership record (Rule 8). It holds every Principal's
+Domain holds Read, and Write to its own public records, without a Membership record (Rule 7). It holds every Principal's
 public records (Section 3.3), each naming the Principal it concerns, which the Perimeter admits only from that
-Principal, an Admin of the Public SC or an Owner. It is the Domain's directory of its people: what each of them may see
-of the others, and the Keys by which any of them verifies another's signature.
+Principal, an Admin of the Public SC or an Owner, and an authority's Delegations from an Admin of its SC too
+(Section 3.4). It is the Domain's directory of its people: what each of them may see
+of the others, in their DirectoryInfo (Section 3.6), and the Keys by which any of them verifies another's signature.
 
 It is never covered by a Peering as a whole, and a Perimeter refuses a Peering record which would cover it. A peer
 follows it as one SC, with a Lane for each of the sending Domain's Trusted Nodes whatever the number of Principals, and
@@ -400,8 +549,9 @@ of its people another Domain can see is therefore one decision.
 A **Policy** is a named meaning with an ID, published as a record: the ID, a name, a description for people and, where
 bruce-db implements it, the form the code knows and the parameters a Binding supplies. bruce-db publishes the Policies
 every Domain may use in the Registry Domain, with IDs `1-000-001-000` to `1-000-001-ZZZ` (bruce-id.md Section 6.3);
-anyone MAY publish a Policy of their own in their own Domain, understood by their own code. A Policy is used in one of
-two ways:
+anyone MAY publish a Policy of their own in their own Domain, understood by their own code. A Policy's form is one of
+a small fixed set, implemented in code and given parameters by a Binding, never an expression in a language, since a
+capture device evaluates Bindings at admission too. A Policy is used in one of two ways:
 
 - **Bound:** a Binding, below, applies it to the Domain or to an SC, as a test the Perimeter applies when a record is
   admitted, or as an action a Node takes at some later time. Only a Policy with a form can be bound.
@@ -418,20 +568,20 @@ A cited Policy says what kind of claim a record makes, so that one Principal's w
 Identity is the example: "I met the bearer in person, they showed me their passport, I checked that they look like its
 photograph, and these are its details" is a different claim from "I certify that the bearer is Bruce Skingle", and a
 reader who accepts the first from someone they trust need not accept the second. Each is a Policy, a record making the
-claim cites one, and which claims a reader accepts, from whom, is the reader's choice. Identity's records are not yet
-designed (Section 8).
+claim cites one, and which claims a reader accepts, from whom, is the reader's choice. Identity's records are
+Attestations (Section 3.6).
 
-A **Binding** is a Domain's application of a Policy: a signed record in the Root SC, or in an SC for what concerns only
-it, naming the Policy's ID and giving its parameters, which SCs, which Principals, how many, which period. Bindings are
-the users' own limits on their Domain and bind everyone, Owners included. A Binding which is a test is applied when a
-record is admitted, against the Bindings in force at that time, never afterwards. A Binding is marked **critical** or
+A **Binding** is a Domain's application of a Policy: a signed record in the Directory SC, or in an SC for what concerns
+only it, naming the Policy's ID and giving its parameters, which SCs, which Principals, how many, which period. Bindings
+are the users' own limits on their Domain and bind everyone, Owners included. A Binding which is a test is applied when
+a record is admitted, against the Bindings in force at that time, never afterwards. A Binding is marked **critical** or
 not: a Trusted Node which does not know a critical Binding's Policy MUST refuse to serve the Domain rather than admit
 records under a Policy it cannot apply, and an uncritical Binding of a Policy a Node does not know is a label to that
 Node. Every Binding, whatever its Policy, carries the fields every Binding has, its ID, its Policy and whether it is
 critical (record-types.md Section 4.5), so that a Node can read those of a Binding whose Policy it does not know. A
 Binding which lacks them, or which cannot be read at all, is refused at admission like any malformed record; one which
-nevertheless reaches a Node, by Replication or under a Peering, fails closed: the Node MUST treat it as critical,
-refuse to serve the Domain, and report it, since a Binding it cannot read may be one it was meant to enforce.
+nevertheless reaches a Node, by Replication or under a Peering, fails closed: the Node MUST treat it as critical, refuse
+to serve the Domain, and report it, since a Binding it cannot read may be one it was meant to enforce.
 
 A Binding states what is needed to change it, chosen by whoever makes it, so that "unanimous to delete" means something.
 The defaults are a household's: any Owner acting alone, no Walls, nothing destroyed. The system limits what it grants,
@@ -474,6 +624,42 @@ The Policies bruce-db publishes, the first cited and the rest bound:
   function has read the submission and accepted it, for its content or, in an encrypted SC, for decrypting at all; the
   exchange is perimeters.md Section 5.
 
+### 5.1. Attestation's Policies
+
+The Policies an Attestation cites (Section 3.6), all labels, cited only, whose descriptions say what the issuer did:
+
+- **Identity checked in person, `1-000-001-007`.** The subject presented themselves to the issuer, who compared them
+  with the photographs of the documents the Attestation lists, and read its claims from those documents.
+- **Copy of a document, `1-000-001-008`.** The attached image is a true copy of the document listed, which the issuer
+  saw, as presented to it by the subject.
+- **Document addressed to the subject, `1-000-001-009`.** The subject showed the issuer the document listed, such as a
+  utility bill, addressed to them at the address claimed.
+- **Telephone answered, `1-000-001-00A`.** The issuer rang the number claimed, and the subject answered and spoke to
+  the issuer.
+- **Email code returned, `1-000-001-00B`.** The issuer sent a code to the address claimed, which the subject gave back
+  to the issuer.
+- **The issuer's records, `1-000-001-00F`.** The claims are what the issuer's own records hold, as an employer's of
+  its workers do.
+- **Authorised for a purpose, `1-000-001-00G`.** The issuer authorises the subject for the purpose claimed, under
+  whatever mandate the issuer's own records hold.
+- **Revocation, best effort, `1-000-001-00C`, and maintained, `1-000-001-00D`.** Cited by an Attestation for its status
+  ID's revocation list: best effort, the issuer may revoke it and will then list it, and an Attestation not listed may
+  nonetheless no longer be good; maintained, the issuer keeps the list current, and one not listed is good.
+
+The **document Policies** bruce-db publishes, with IDs in `1-000-004-000` to `1-000-004-ZZZ` (bruce-id.md Section
+6.3), each a kind of document an Attestation lists, whatever the country which issued it: other Domains publish their
+own, for kinds of document these do not cover, in their own Domains, and an Attestation names whichever it means.
+
+| ID | Document | What it holds, as printed |
+| --- | --- | --- |
+| `1-000-004-000` | Other document | Whatever its description says, which the Attestation MUST give |
+| `1-000-004-001` | Passport | Its number, names, nationality and issuing state as ICAO 9303 codes, birth date, sex, issuing authority, issue and expiry dates |
+| `1-000-004-002` | Driving licence, government-issued | Its number, names, birth date, address, issuing jurisdiction, issuing authority, valid from and until |
+| `1-000-004-003` | Identity card, government-issued | Its number, names, nationality, birth date, issuing jurisdiction, issuing authority, valid from and until |
+| `1-000-004-004` | Other government-issued document | Whatever its description says, such as a residence permit, with its issuing authority |
+| `1-000-004-005` | Utility bill | The supplier, the name and address it is sent to, and its date |
+| `1-000-004-006` | Bank or building society statement | The bank, the name and address it is sent to, and its date |
+
 ## 6. The Domain's indexes
 
 bruce-db keeps the Sequences by which its own Entities are found. They are System Entities with hash keys of bruce-db's
@@ -486,30 +672,68 @@ Each index belongs to an SC or a Principal, its owner, and its Sequence ID is th
 Type 8) of the owner and the index's ID in the table below, which bruce-db publishes in the Registry Domain's range
 `1-000-003-000` to `1-000-003-ZZZ`. Any Node therefore constructs an index's Sequence ID with no lookup, an index needs
 no Descriptor, and the signed submission names exactly which index a record is in, so that no Node can move a record
-from one index to another. A Principal's own indexes are stored under the hash key Kind `principal`, and the rest under
-`security` (records.md Section 8). A System Entity's record has the entity's own ID as its Object ID, or, for one
-identified by two Entities, their Compound ID (records.md Section 2.2).
+from one index to another. A Principal's own indexes are stored under the hash key Kind `principal`, an SC's directory
+under `directory`, and the rest under `security` (records.md Section 8). A System Entity's record has the entity's own
+ID as its Object ID, or, for one identified by two Entities, their Compound ID (records.md Section 2.2).
+
+**Index entries.** An index's entry is in most cases the record it lists, written into the index by its Author: the
+Domain's record, a Node's record, a Binding, a Peering record, an SC's record, a SecurityContextMemberKey, a Membership,
+a destruction event, a Principal's public records, a Delegation and an Attestation. Five indexes list a record which is
+written elsewhere, and their entries are written by the Perimeter beside it: the Domain's SCs, beside an SC's record;
+the Domain's Principals, beside a Principal's record; Foreign Principals, beside the first public record of a Principal
+of another Domain; an SC's Sequences, beside a Descriptor; and a Principal's Memberships, beside a Membership, its
+**reverse entry**, in the member's own SC, or, for an Edge, in the member SC. Such an entry cannot be a copy of the
+record, since the copy would share the record's ID (Rule 5) and its signed submission names the Sequence the record is
+in, so that no Node can move it (above). It is an **IndexEntry**: an Object of its own, its first Version's ID allocated
+by the Node which writes it, as any Object's is (records.md Section 2.6), at the index's place for it, the sort key the
+table gives; written by the Trusted Node which admits the record it lists, as its Author, in the same transaction
+(perimeters.md Section 6.1), and so with no Notarisation of its own (records.md Section 4.2); and holding the listed
+record's Version ID, its Object ID, and its payload as its Author wrote it, so that a reader of the index needs no
+second read. Each new Version of the listed record brings a new Version of its entry, naming the entry's head as its
+Predecessor, a removed Membership's entry among them, which says the Membership is removed. An entry is the Node's
+word, a copy for finding things: the listed record, which it names by Version ID, is the authority, and a reader which
+must rely on what an entry says reads the record. The Perimeter admits an IndexEntry only from a Trusted Node of the
+Domain, and an entry which reaches a Node by Replication is held as any record is. Since an entry is derived, and can
+be written again from its record, two entries contending for one place, written at once by two Trusted Nodes, are
+settled by the standard tie-break (records.md Section 6.1) and raise no Exception. A Foreign Member's reverse entry is
+its own Domain's to write, when the copy of its Membership reaches that Domain (peering.md Section 7.1).
 
 | Index | ID | In the SC of | Sort key | Written at the admission of |
 | --- | --- | --- | --- | --- |
 | The Domain's record | `1-000-003-000` | the Root SC | `-` | the Founding, and each change to it |
-| The Domain's SCs | `1-000-003-001` | the Root SC | the SC's ID | an SC's record |
-| The Domain's Principals | `1-000-003-002` | the Root SC | the Principal's ID | a Principal's record |
-| The Domain's Nodes | `1-000-003-003` | the Root SC | the Node's Principal | a Node's record, with its sub-Block |
-| The Domain's Bindings | `1-000-003-004` | the Root SC | the Binding's ID | a Binding |
-| The Domain's Peerings | `1-000-003-005` | the Root SC | the peer Domain's ID | a Peering record |
-| Foreign Principals | `1-000-003-006` | the Root SC | the Principal's ID | the first public record of a Principal of another Domain |
+| The Domain's SCs | `1-000-003-001` | the Directory SC | the SC's ID | an SC's record |
+| The Domain's Principals | `1-000-003-002` | the Directory SC | the Principal's ID | a Principal's record |
+| The Domain's Nodes | `1-000-003-003` | the Directory SC | the Node's Principal | a Node's record |
+| The Domain's Bindings | `1-000-003-004` | the Directory SC | the Binding's ID | a Binding |
+| The Domain's Peerings | `1-000-003-005` | the Directory SC | the peer Domain's ID | a Peering record |
+| Foreign Principals | `1-000-003-006` | the Directory SC | the Principal's ID | the first public record of a Principal of another Domain |
 | An SC's record | `1-000-003-007` | each SC | `-` | the SC, and each change to it |
 | An SC's member keys | `1-000-003-008` | each SC | the member's ID | a Membership, rotation, removal |
 | An SC's Memberships | `1-000-003-009` | each SC | the member's ID | a Membership, its history kept |
 | An SC's Sequences | `1-000-003-00A` | each SC | the Sequence's ID | a Descriptor |
 | An SC's destruction Log | `1-000-003-00B` | each SC | the period | a destruction event |
-| A Principal's record, Keys | `1-000-003-00C` | its SC | `-`, or a Key's or Device's ID | it, a Key, a Device |
+| A Principal's public records | `1-000-003-00C` | the Public SC | `-`, or a Key's or Device's ID | it, a Key, a Device |
 | A Principal's Memberships | `1-000-003-00D` | each Principal's SC | the SC's ID | a Membership, the reverse entry |
 | A Principal's Delegations | `1-000-003-00F` | the Public SC | the Actor's ID | a Delegation |
+| An SC's directory | `1-000-003-00G` | each SC | `<subject>/<issuer>/<label>`, by IDs | an Attestation, which is itself the entry |
+| A Node's ID marks | `1-000-003-00H` | the Node's own SC | the Block's Prefix, or for Type 1 IDs the Node's Base ID | a reservation of IDs, by the Node alone |
 
-**The Root SC** holds only what is Domain-wide. By Rule 1 its readers are the Nodes with Serve or Replicate on it and
-any SC given Read on it, such as an oversight SC; nobody else is served the Domain's Principals, SCs or Nodes as a list.
+**Nothing is kept in the Root SC which anyone might need to reach.** By Rule 1 a Permission on the Root SC holds on
+every SC in the Domain, so a Principal given one to read or write a single record there would reach everything. The Root
+SC therefore holds only what concerns itself and the Domain's record: its own record, Memberships, keys, destruction Log
+and Domain Exceptions, and the Domain's record, written at Founding and changed by its Owners. Its Permissions are held
+only by those meant to reach the whole Domain: its Owners, with Admin, its Trusted Nodes, with Serve, and any Replica or
+oversight SC given the whole Domain. What else is Domain-wide is in SCs of its own, children of the Root SC made at
+Founding (Section 2.4), whose Permissions reach nothing else:
+
+- **The Directory SC** holds the Domain-wide indexes: its SCs, Principals, Nodes, Bindings, Peerings and Foreign
+  Principals. Its readers are the Trusted Nodes, by Rule 1, and anyone given Read in it, such as an auditor who must see
+  the Domain's Principals and nothing else; nobody else is served them as a list.
+- **The Nodes SC** holds the Domain's sub-Blocks and their Proposals (Section 2.2). Every Node of the Domain, Trusted or
+  Client, is a member with Read, to see its grants, and Write, to ask for more.
+- **The Exceptions SC** handles the Domain Exceptions of every SC which leaves its own to it: the Public, Directory and
+  Nodes SCs and each Principal's own SC, from Founding, and any SC made later which names it (exceptions.md Section
+  3.1). Its Admins resolve them.
 
 **Each SC** holds its own record, its Memberships, its keys and the grants which carry them to its members, its index of
 Sequences and its destruction Log. A member with Read in the SC reads them, which is what lets a reader find the SC's
@@ -542,10 +766,11 @@ For checking against the master, this document departs from foundations.md as fo
 - Oversight is a section of its own: an SC with Read, by Edge, in whatever it oversees, and the receiving Domain's
   requirement under a Peering.
 - Foreign Members rest on a Peering, which is where their authentication is specified; Cards and discovery move to
-  peering.md. A Domain's Peerings are an index in the Root SC.
+  peering.md. A Domain's Peerings are an index in the Directory SC.
 - Policies are published with well-known IDs, bruce-db's in the Registry Domain, and a Domain applies one by a Binding,
   which MAY be recorded in the SC it alone concerns and is critical or not.
-- The Block's first ID is the Domain, its second the founding Owner and its third the Root SC.
+- The Block's first ID is the Domain, its second the founding Owner, its third the Root SC, its fourth the Public SC and
+  its fifth the Root SC's Domain Exceptions Sequence.
 - The Root SC has a record of its own, an ordinary SC record naming the CipherSuite, and the Domain record names it by
   ID; in foundations.md the Domain record was the Root SC's record and carried the suite itself.
 - Memberships, Edges, Delegations, Node records, Peerings and SecurityContextMemberKeys have no ID of their own: each is
@@ -556,16 +781,30 @@ For checking against the master, this document departs from foundations.md as fo
   collision check on Private Prefixes.
 - A Key is named by its ID in every signature, is for one CipherSuite, which it names, and chooses no algorithm: the
   suite does, and the key's encoding must agree.
-- A Client talks only to its own Domain's Trusted Nodes (Rule 7), a Foreign Member's writes reaching the holding Domain
+- A Client talks only to its own Domain's Trusted Nodes (Rule 6), a Foreign Member's writes reaching the holding Domain
   by Transfer from its own; a Domain decides by the External Principals Policy which of its Principals may be Foreign
   Members elsewhere; another Domain's Principals are verified against their public records, which replicate under the
   Peering, not against Dossiers; and every Domain has a Public SC, which holds every Principal's public records,
-  formerly in the Principal's own SC, and crosses to a peer only filtered by export (Rule 8).
+  formerly in the Principal's own SC, and crosses to a peer only filtered by export (Rule 7).
 - An SC says whether it handles its own Exceptions or names an exceptions parent which does (exceptions.md Section 3.1).
 - A Founding has no start date: its records are in force from the time they were admitted, like every other, and data
   kept before the Domain existed is brought in signed now (backends.md Section 8). An earlier version of this document
   let a Founding name a start date, the Domain record's `since`, from which its records, Keys among them, were in force,
   which was the only way a Key could be current before it was made.
+
+- foundations.md's DirectoryInfo, what is said of a Principal within one SC, returns as an Attestation in each SC's
+  directory (Section 3.6), which also holds attestations by others; the single profile in the Public SC, which
+  replaced it for a while, is the Principal's DirectoryInfo there.
+- An SC is made under a parent which its record names, by an Admin of the parent, and the parent is an Edge granting
+  every Permission (Section 4.1). Five indexes' entries are IndexEntries, which the Perimeter writes beside the record
+  they list (Section 6).
+- A Principal's own SC is an ordinary SC with an ID of its own, named in the Principal's record, which the Principal
+  reads and writes by a Membership (Section 3.3); the Rule which gave it the Principal's ID, and Read and Write without
+  a Membership, is gone, and the Rules after it are renumbered.
+- A third PrincipalType, authority, holds no Keys and acts only through Actors holding its Delegations, which those who
+  govern it write (Sections 3.1 and 3.4); a Delegation, formerly only for a machine acting while its person was away,
+  is also how a person acts for an authority, and a Notarisation names the Delegation a delegated write was admitted
+  under.
 
 ## 8. Open decisions
 
@@ -573,14 +812,46 @@ For checking against the master, this document departs from foundations.md as fo
       find a Domain's record from any ID it issued.
 - [ ] **Sub-Blocks for Nodes**: whether every Trusted Node MUST have one, or a Domain with one Node may give it the
       whole Block, as a Private-range Domain in example-chat.md does.
+- [ ] **Moving a sequencer** (future work, with systems management): for now an Owned Sequence's sequencer, the founding
+      Node for the Domain's sub-Blocks, must be running for anything to be written to it, and nothing moves it. A Node
+      which holds the role should be able to shut down cleanly by handing it to another Trusted Node, as its last act,
+      with no interruption of service, and an Owner should be able to force the move when the sequencer fails, which a
+      fork left behind is reported as a Domain Exception rather than prevented. Both need the Domain to know which of
+      its Nodes are up and running, which it does not yet: the systems management capability, with which a more scalable
+      scheme, such as more than one sequencer, can be designed.
 - [ ] **Delegation's end**: on revocation or on the end of the Subject's Membership, as stated, or also on the roll of
       the Subject's Key which signed it.
-- [ ] **Identity attestations**: the records by which one Principal attests to another's identity, each citing the
-      Policy that says what the attester did, such as checking a passport in person, and where the evidence's details
-      are kept, which are personal data and belong only in an encrypted SC (Section 5).
 - [ ] **Threshold's signatures**: a Version has one Author's signature (records.md); how a record carries the further
       signatures a Threshold Binding requires, and how an action collects them, before anyone relies on Threshold.
-- [ ] **Bindings in an SC other than the Root SC**: whether every Binding belongs in the Root SC, as foundations.md has
-      it, so that the Perimeter finds them all in one place.
+- [ ] **Active Owners** for a Threshold: never by elapsed time, which an attacker who could keep an Owner away would
+      exploit, but declared by the other Owners under a Threshold, with an Owner's death the backup Owner's case
+      (Section 2.5); to be written up.
+- [ ] **Claim names and document Policies as records**, which a Node can look up, in place of the lists in
+      bruce-id.md Section 6.5 and Section 5.1 here; and each document Policy's form, a GraphQL type of the fields the
+      document holds, from which an issuer's application builds its forms.
+- [ ] **Who may read a revocation list**: a verifier which holds an Attestation must be able to read its issuer's
+      list, and nothing yet serves an SC to those who are not its members or a peer's (Section 3.6).
+- [ ] **A chain of trust**: how a verifier whose Domain has no Peering with an issuer's comes to hold the issuer's Keys,
+      as a certificate chain does, from a root it trusts, such as the Registry Domain or a professional body; each link
+      would have to bind the Keys or the Domain below it, not only a Principal's ID, since an Attestation of a Principal
+      says nothing of which Keys are its (Section 3.6).
+- [ ] **A Notary of the Author's Domain**: `record::check` accepts a Notarisation by any Node whose Key the reader
+      holds, so a Node of a peer could vouch for a Delegation its Domain never granted (Section 3.4), or for any
+      record's admission. A reader should accept a Notarisation of a write only from a Trusted Node of the Author's
+      Domain. Every Principal's ID lies in a Block its Domain holds, so the check is that the Author's and the Notary's
+      IDs lie in Blocks of the same Domain, and that the Notary is one of its Trusted Nodes; what is missing is the
+      reader's knowing which Blocks and Nodes are whose, which is a question of a root of trust. Within the reader's
+      Domain it holds them; under a Peering, the peer's Domain record, with its Blocks, and its Nodes index cross in the
+      Peering Security Context (peering.md Section 6), so everything needed is there; beyond the Domains the reader
+      peers with it is the chain of trust's question above.
+- [ ] **Roots of trust in DNS** (a placeholder, to be filled out later): a Domain might tie its Blocks, its Nodes' Keys
+      and its revocation lists to a DNS record in an Internet domain it controls, so that whoever trusts that domain,
+      `jpmorgan.com` say, can trust the IDs, Keys and lists the record names, without a Peering, as a root for the
+      chain of trust.
+- [ ] **Who is competent to check what**: whether some authority should say, as statements a verifier can require in
+      an Attestation's basis, that, say, members of a professional body may check a country's identity documents.
+- [ ] **Statements about those outside**: whether a Domain may forbid, by a Binding, Attestations about Principals who
+      are not its members, since what is said publicly of a person carries legal duties, such as data protection's and
+      the law of defamation, which fall on the issuer and its Domain's Owners.
 
 [bruce-id.md]: https://github.com/bruceskingle/bruce-id/blob/main/docs/bruce-id.md

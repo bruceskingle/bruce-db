@@ -6,13 +6,13 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
-use bruce_db::founding::{Founding, FoundingIds, found};
+use bruce_db::founding::{Founding, FoundingIds, found, store_founded};
 use bruce_db::index::Index;
 use bruce_db::keystore::{Argon2Costs, PassphraseKeyStore};
 use bruce_db::record::{KeyMap, check, read};
-use bruce_db::records::{StoredRecord, Submission};
+use bruce_db::records::{Item, Record};
 use bruce_db::scalars::Time;
-use bruce_db::storage::{FileStorage, Flow};
+use bruce_db::storage::{FileStorage, Flow, ROOT};
 use bruce_graphql::bruce_id::BruceId;
 use clap::{Parser, Subcommand};
 
@@ -37,9 +37,6 @@ enum Action {
         /// The name of the founder's Device, this machine.
         #[arg(long)]
         device: String,
-        /// A start date earlier than the Founding, RFC 3339 in UTC, from which its records are in force.
-        #[arg(long)]
-        since: Option<String>,
         /// The environment variable holding the Key Store's passphrase; asked for if absent.
         #[arg(long)]
         passphrase_env: Option<String>,
@@ -50,7 +47,8 @@ enum Action {
         #[arg(long)]
         dir: PathBuf,
     },
-    /// Checks every record of a trial's store: its Content Hash, its Author's signature and its Notarisations.
+    /// Checks every record of a trial's store: that it is the record its value names, its Author's signature and its
+    /// Notarisations.
     Check {
         /// The trial's directory.
         #[arg(long)]
@@ -71,9 +69,8 @@ fn run(command: Command) -> anyhow::Result<()> {
             dir,
             founder,
             device,
-            since,
             passphrase_env,
-        } => found_registry(&dir, &founder, &device, since.as_deref(), passphrase_env.as_deref()),
+        } => found_registry(&dir, &founder, &device, passphrase_env.as_deref()),
         Action::List { dir } => list(&dir),
         Action::Check { dir } => check_all(&dir),
     }
@@ -92,13 +89,7 @@ fn passphrase(env: Option<&str>, new: bool) -> anyhow::Result<String> {
     Ok(first)
 }
 
-fn found_registry(
-    dir: &Path,
-    founder: &str,
-    device: &str,
-    since: Option<&str>,
-    passphrase_env: Option<&str>,
-) -> anyhow::Result<()> {
+fn found_registry(dir: &Path, founder: &str, device: &str, passphrase_env: Option<&str>) -> anyhow::Result<()> {
     if dir.exists() {
         ensure!(
             std::fs::read_dir(dir)?.next().is_none(),
@@ -107,12 +98,8 @@ fn found_registry(
         );
     }
     std::fs::create_dir_all(dir)?;
-    let since = since
-        .map(Time::parse)
-        .transpose()
-        .map_err(|error| anyhow::anyhow!("The start date: {error}"))?;
     let now = Time::new(time::OffsetDateTime::now_utc().replace_nanosecond(0)?).context("The clock is not in UTC")?;
-    let founding = Founding::registry(founder, device, since, now)?;
+    let founding = Founding::registry(founder, device, now)?;
     let ids = FoundingIds::new(founding.first, founding.sub_block_first)?;
 
     let passphrase = passphrase(passphrase_env, true)?;
@@ -126,10 +113,9 @@ fn found_registry(
         &keys.signer(&ids.node_key)?,
     )?;
 
-    let storage = FileStorage::open(&dir.join("store"), &ids.domain)?;
-    for record in &founded.records {
-        storage.put(record, None)?;
-    }
+    // The Founding is stored whole or not at all.
+    let storage = FileStorage::open(&dir.join(ROOT), &ids.domain)?;
+    store_founded(&storage, &founded)?;
     println!(
         "Founded the Registry Domain {} in {}",
         short(&ids.domain),
@@ -169,9 +155,9 @@ fn describe(hash_key: &str) -> String {
     }
 }
 
-/// The trial's store: the one Domain in its store directory.
+/// The trial's store: the one Domain in its store's root, `bruce-db`.
 fn open_store(dir: &Path) -> anyhow::Result<FileStorage> {
-    let root = dir.join("store");
+    let root = dir.join(ROOT);
     let domains = FileStorage::domains(&root)?;
     let [domain] = domains.as_slice() else {
         bail!("{} holds {} Domains' stores, not one", root.display(), domains.len());
@@ -180,7 +166,7 @@ fn open_store(dir: &Path) -> anyhow::Result<FileStorage> {
 }
 
 /// Every record of the store, by hash key.
-fn records(storage: &FileStorage) -> anyhow::Result<Vec<(String, Vec<StoredRecord>)>> {
+fn records(storage: &FileStorage) -> anyhow::Result<Vec<(String, Vec<Item>)>> {
     let mut all = Vec::new();
     for hash_key in storage.hash_keys()? {
         let mut records = Vec::new();
@@ -197,7 +183,7 @@ fn list(dir: &Path) -> anyhow::Result<()> {
     for (hash_key, records) in records(&open_store(dir)?)? {
         println!("{}", describe(&hash_key));
         for record in records {
-            let author = read::<Submission>(record.value().submission())
+            let author = read::<Record>(record.value().submission())
                 .map(|submission| short(submission.author()))
                 .unwrap_or_else(|error| format!("unreadable: {error:#}"));
             println!("    {:<28} by {author}", record.sort_key());

@@ -100,14 +100,20 @@ own store.
 
 Every SC's record says whether it **handles its own Exceptions** (domains.md Section 4.1). One which does has a **Domain
 Exceptions Sequence**, whose ID, a Type 0 ID allocated when the SC is made, its record names. One which does not names
-an **exceptions parent**, an SC which MUST hold Admin on it, by an Edge (domains.md Section 4.5), so that the Admins who
-see its Exceptions can resolve them; its Exceptions go to the SC which handles its exceptions parent's, and so on up to
-the Root SC, which always handles its own. The exceptions parent is named when the SC is made, and is one of the SCs in
-scope then; since it exists before the SC, the chain has no loop.
+an **exceptions parent**; its Exceptions go to the SC which handles its exceptions parent's, and so on up to the Root
+SC, which always handles its own. The exceptions parent is named when the SC is made, and is one of the SCs in scope
+then; since it exists before the SC, the chain has no loop.
 
-A Domain Exception about the records of an SC goes to the SC which handles that SC's. One about a Node, a Key or the
-Domain itself, such as an ID issued twice or a signature which does not verify, goes to the Root SC, whose Admins are
-the Owners, since it concerns the Domain's trust in that Node or Key, not one SC's data.
+Naming an exceptions parent says only where the SC's Exceptions are sent: it gives the exceptions parent, and those who
+see its Exceptions, no Permission on the SC, and the exceptions parent need hold none. Those who resolve an SC's
+Exceptions are given the Permissions they need on that SC itself, as anyone else is, by a Membership or an Edge.
+
+A Domain Exception about the records of an SC goes to the SC which handles that SC's. The Root SC handles its own, but
+only those about its own records; the Domain's others go to the **Exceptions SC**, made at Founding (domains.md Section
+6), which the Public, Directory and Nodes SCs and every Principal's own SC name as their exceptions parent, so that
+nobody need be given a Permission on the Root SC to resolve them. One about a Node, a Key or the Domain itself, such as
+an ID issued twice or a signature which does not verify, goes to the SC which handles the record's, the Exceptions SC
+for those Founding made, whose Admins are the Owners, since it concerns the Domain's trust in that Node or Key.
 
 ### 3.2. The Exception record
 
@@ -117,12 +123,16 @@ out an Exception's state itself (Section 3.3).
 
 Its ID is a Type 9 ID (bruce-id.md Section 4.2): the Base ID of its handler's Domain Exceptions Sequence, followed by
 the SHA-256 digest of what the Exception is about, its **subject**: the Exception's kind, then the subject's ID in
-Canonical form, each preceded by its length in bytes. The subject is the duplicated ID for a duplicate, the Object ID
-for several heads, the Observation's ID for its differing records, and the record, Node or Key concerned for another
-fault. Every Node which finds an Exception about one subject builds the same ID without coordination, and finds the
-Exception from its ID alone, at hash key `<Domain ID>/exceptions/<Base ID>` and sort key the digest. Only an Exception
-has a Type 9 ID: a Perimeter refuses any other record with one. A Node therefore MAY leave Exceptions out of its Record
-Index, as it does Observations, and checks an Exception for a duplicate at its own place alone (records.md Section 2.7).
+Canonical form, each preceded by its length in bytes, as eight bytes, most significant first, as a countersignature
+frames what it covers (records.md Section 3.1). The kinds are `HEADS`, `DUPLICATE_ID`, `OBSERVATION_RECORDS`,
+`KEY_REVOKED`, `NOTARISATION_INVALID`, `RULE_BROKEN`, `STORE_DAMAGED`, `KEY_STOLEN` and
+`VERSION_UNDER_OBSERVATION_SEQUENCE`, as record-types.md writes them. The subject is the duplicated ID for a duplicate,
+the Object ID for several heads, the Observation's ID for its differing records, and the record, Node or Key concerned
+for another fault. Every Node which finds an Exception about one subject builds the same ID without coordination, and
+finds the Exception from its ID alone, at hash key `<Domain ID>/exceptions/<Base ID>` and sort key the digest. Only an
+Exception has a Type 9 ID: a Perimeter refuses any other record with one. A Node therefore MAY leave Exceptions out of
+its Record Index, as it does Observations, and checks an Exception for a duplicate at its own place alone (records.md
+Section 2.7).
 
 Every record of one Exception has its ID, and every one is kept, at the Exception's sort key followed by its signing
 Key's ID and its `signedAt`. There are two kinds:
@@ -150,7 +160,8 @@ Predecessor:
 - its **evidence** is every record which any of its reports names;
 - a record of the evidence is **covered** by a resolution which names it, or, for several heads, by a Version of the
   Object which names it as a Predecessor (records.md Section 6.2);
-- the Exception is **open** while any record of its evidence is not covered.
+- the Exception is **open** while any record of its evidence is not covered, or, for a kind whose records are found
+  when it is resolved rather than named in its reports, while the Node holds one not yet dealt with (Section 6.1).
 
 Two resolutions which cover one record with different decisions are the one true conflict: the standard tie-break
 (records.md Section 6.1) chooses which counts, and what follows from a resolution, such as which record keeps an ID, is
@@ -232,6 +243,43 @@ The resolution records:
 
 ## 6. Other cases
 
+### 6.1. A Version under an Observation Sequence's ID
+
+An Indexed ID whose Base ID is an Observation Sequence's names one of that Sequence's Observations, and nothing else
+(records.md Section 2.2). A Node which holds the Base ID can allocate under it without asking anyone, so a Version with
+such an ID is admitted where the Node admitting it does not yet hold the Observation Sequence's Descriptor: more likely
+an application's fault than a Node's. Where its Index is an Observation's, two records claim one ID; otherwise the
+Version only stands in the Sequence's ID space. An Object which reuses the Sequence's own ID, a Type 0 ID, is not this
+case but a duplicate of the Descriptor (Section 5).
+
+**How one is found.** When the Descriptor reaches a Node, its store learns the Observation Sequence and says, with one
+bounded read of the Record Index, whether it holds any Version with an ID under the Sequence's ID. If it does, the Node
+reports it, as `VERSION_UNDER_OBSERVATION_SEQUENCE`, to the SC which handles the Sequence's SC's Exceptions (Section
+3.1). The Exception's subject is the Observation Sequence, so that every Node which finds strays under it reports one
+Exception. The report need name no stray, since there may be any number of them, and they are still held where any
+Node finds them: they are found when the Exception is resolved, not when it is reported, and nothing ever gathers them
+all at once.
+
+**What is done automatically.**
+
+- **Refusal:** once a Node holds the Descriptor, a Version with an Indexed ID under the Sequence's ID is refused at
+  admission, by the Perimeter and by the store. One which comes by Replication is held, since another Node admitted it
+  before it held the Descriptor, and every Node holds what its peers hold.
+- **The strays are kept,** not quarantined, so that the application which wrote them goes on working until it is told:
+  a read which expects an Object's Version finds them, and later Versions of their Objects, whose own IDs are allocated
+  elsewhere, are admitted as any are.
+- **The ID space is the Observations':** a read of unknown kind gives the Observation where there is one with the ID
+  (records.md Section 2.7), and Observations are stored as always.
+
+**What is decided.** The application, or an Admin for a record the database interprets (Section 3.4), reads the
+strays a page at a time, in the order of their IDs, writes each stray Object again under an ID allocated properly, with
+the records which refer to it, and writes resolutions naming the strays as moved, as many as there are pages, which
+are one Exception's (Section 3.3). A Node drops each stray a resolution names. The Exception is open while a Node holds
+a stray which no resolution names, which the same bounded read tells, so that a stray which reaches a Node after the
+resolver looked keeps it open, and is never lost.
+
+### 6.2. To be specified
+
 To be specified in the same way, each with its automatic actions:
 
 - a record signed by a Key which was revoked before the record's Notary's time;
@@ -239,16 +287,16 @@ To be specified in the same way, each with its automatic actions:
   merges a record's metadata (records.md Section 3.1);
 - a record which would break a Rule (domains.md Section 2.5), such as leaving the Root SC with no Admin;
 - damage to a store, which the file backend already records (backends.md Section 4);
-- a Key suspected to be stolen, reported by its holder or found by its use;
-- an Object's Version with an Indexed ID under an Observation Sequence's ID, admitted before the Observation Sequence's
-  Descriptor reached the Node which admitted it, and found when it does (records.md Section 2.7): more likely an
-  application's fault than a Node's.
+- a Key suspected to be stolen, reported by its holder or found by its use.
 
 ## 7. Open decisions
 
 - [ ] **Suspension:** whether a Node or a Key at fault is suspended automatically, refused by every Trusted Node until
       an Admin lifts it, and whether a suspended Node stops writing and says so. A household which runs more than one
       capture device would lose no readings while one was suspended.
+- [ ] **A Node out of control,** writing far more than it should, such as duplicates, contention or Exceptions without
+      end: a threshold past which its peers refuse it and it is told to stop, as part of the systems management,
+      monitoring and control of Nodes, which is to be designed.
 - [ ] **Who may resolve:** any Admin of the handling SC, or as the Domain's Bindings require, e.g. two Owners to let a
       Node at fault go on.
 - [ ] **Telling people:** how an application alerts its Admins, and whether it tells the Author concerned.

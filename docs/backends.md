@@ -13,7 +13,7 @@ contract, and everything else here can differ between two Nodes holding the same
 It does not specify the records themselves, which are [records.md](records.md) and [record-types.md](record-types.md);
 the feed, Cursors, Lanes and Full Copies a store serves, which are [replication.md](replication.md); or what a Node
 checks before storing a record, which is [perimeters.md](perimeters.md). It supersedes Sections 10.1 and 10.2 and
-Appendix A.2 of [foundations.md](foundations.md), and design.md's sections on the layout on disk, DynamoDB, the
+Appendix A.2 of foundations.md, and design.md's sections on the layout on disk, DynamoDB, the
 operations, the journal by the hour, Volumes, versions of formats and space used.
 
 ### 1.2. Conventions
@@ -33,8 +33,10 @@ There is one engine and one API, so that an application does not know which it h
   cannot read another's files but may open a socket, so this is also what the App Store allows. An application MAY
   equally keep a store of its own, since every store is a partial copy of the one database and replicates with the
   others.
-- **A cloud store**: the same engine behind the same API on DynamoDB and S3, which a user deploys into a cloud account
-  of their own or pays someone to run, given Replicate on a Domain's Root SC (replication.md Section 7.1).
+- **A cloud store**: the same engine behind the same API on DynamoDB and S3, `bruce-db-aws` being the reference
+  implementation, which a user deploys into a cloud account of their own or pays someone to run, given Replicate on a
+  Domain's Root SC (replication.md Section 7.1). Finding such services and their prices is an application's matter,
+  for later.
 
 A Node's own store is always a file store, and a cloud store is a peer it replicates with, so that every Node works
 offline.
@@ -107,8 +109,10 @@ line in the Journal, which compaction folds into the line it replaces, so that e
 
 A put of an Observation's record at a key which holds one replaces it if the new record wins the standard tie-break, and
 is otherwise dropped, or kept in a Domain Exception's report where the SC's policy is Resolve, so that the order in
-which records arrive does not matter. A record with the same Key and `signedAt` as the one held and different submission
-bytes is a duplicate, a Domain Exception whatever the policy (records.md Sections 2.7 and 6.4).
+which records arrive does not matter. The store keeps the winner and gives the loser back to the Node, which signs the
+report or drops the record as the SC's policy says: a store signs nothing, and knows no policy. A record with the same
+Key and `signedAt` as the one held and different submission bytes is a duplicate, a Domain Exception whatever the policy
+(records.md Sections 2.7 and 6.4).
 
 ### 3.4. The Record Index
 
@@ -179,6 +183,14 @@ after each line unless the caller has turned that off for a bulk load, so that a
 written. Each line carries the Journal's number, the time it was stored, the peer it came from and the record. An hour
 is a file because a file can only be deleted whole, so its length sets how small a step compaction can take.
 
+**Batches.** Records which must be stored together, a record and the IndexEntries which list it (perimeters.md Section
+6.1, domains.md Section 6), are put as a **batch**: their lines are written in one hour, each carrying `batch`, the
+Journal's number of the batch's first line, and are followed by a commit line, `{"commit": {"first": n}}`, after which
+the hour is synced once. A store being opened indexes a batch's lines only when it reads their commit, so that a batch
+which a crash cut short is as if it had never been put. If any record of a batch would not be stored, as a Version
+which loses a contention or which a Version held names is not, or the store fails part way, the batch is undone: its
+lines are cut from the hour and the index in memory is put back as it was.
+
 Only the hours not yet compacted are indexed in memory, each record by its keys, its number and where its line is,
 parsing only the head of each line, not the record: opening a store reads an hour or two, not the store. Compacted
 hours are moved to `journal/kept/` and kept, read only and out of the index, for a retention period, _recommended_
@@ -190,7 +202,8 @@ first and last number, so it can answer "too far behind" without reading them.
 An hour is compacted soon after it ends, a Sequence's file at a time, each a short step, so that puts wait for at most
 one and a crash loses at most one. A step merges the hour's lines for one file with the file, a line at a time in sort
 key order, and since a time series' new records nearly always sort after everything in its file, a step mostly appends,
-rewriting a file only when a record falls inside it, which spares an SD card writes. There is no special time of night
+rewriting a file only when a record falls inside it, which spares an SD card writes. A file is therefore always in sort
+key order, which a read of a page relies on to stop once it has passed the page's end. There is no special time of night
 and no grace period: a late record lands in a later hour and is merged when that hour is.
 
 A Node notes the step it is taking before it takes it, and one which starts to find a step unfinished skips that file
@@ -218,6 +231,13 @@ Every file is JSON lines: one record a line, the hash key and the sort key with 
 field MAY be detached, its line holding `{"bytes": n}` and the text following as the next n bytes and a newline, which
 spares the escaping of JSON inside JSON; a SignedText holds no line break, so a file stays one of lines.
 
+A line holds one of three things, each with its hash key and sort key: a record; a Record Index entry (Section 3.4),
+`{"entry": {"hashKey", "sortKey", "recordHashKey", "recordSortKey"}}`, which is the Node's own and never exchanged; or
+`{"gone": {"hashKey", "sortKey"}}`, the mark that what was at a key is gone, a record the standard tie-break replaced
+with one at another place, a Version dropped for the Version which names it, or their entries, which compaction
+removes with what it marks. The Journal also holds a batch's commit (Section 4.2), which is at no key and which
+compaction does not copy.
+
 A record's Notarisations are kept in its metadata on its own line, beside the value, so that a record read from a file
 is whole. A copy of a held Version which arrives with more Notarisations, after crossing another Perimeter, is stored
 as a new line with the Notarisations of both, and compaction keeps the fuller one.
@@ -243,15 +263,30 @@ record is then missing until a peer repairs it.
 ### 4.7. State
 
 `state.json` holds the layout's settings, the store's generation, the Journal's next number and what compaction has
-reached; `format.json` holds the layout's version (Section 7). The high-water mark of the IDs a Node issues is not
-state of the store but a record in the Node's own SC (bruce-id.md Section 8), so that it replicates and survives a
-rebuild.
+reached; `format.json` holds the layout's version (Section 7); `observation-sequences.json` the IDs of the Observation
+Sequences the store knows from their Descriptors, which it holds in memory to tell which IDs are Observations' only
+(records.md Section 2.7). The high-water mark of the IDs a Node issues is not state of the store but a record, an
+IdMark, in the Node's ID marks in its own SC (bruce-id.md Section 8; domains.md Section 6), so that it replicates and
+survives a rebuild. The Node reserves 128 IDs at a time, `40` in the Canonical form, writing the new mark before it
+issues any of them, and the mark's Version takes the last ID of its reservation, so that it needs no ID from elsewhere.
+The Type 1 IDs it allocates under its own Base ID, for later Versions, have a mark of their own, at that Base ID;
+neither is made from the Journal's numbers, since an ID is in a record before it is signed, before the store numbers it,
+and a Node gives Clients IDs it never stores itself.
+
+A store is never put back under the Node it was. One restored from a backup or rebuilt, whose marks may be behind what
+the Node issued since, comes back as a new Node, with a Principal, Keys and a sub-Block of its own, and fills itself by
+Replication (domains.md Section 2.2); the old Node's sub-Block is withdrawn. A Domain is meant to have several Nodes
+replicating it, so that a lost one is replaced from the others; a Domain with a single Node is vulnerable to losing
+data.
 
 ## 5. Blobs
 
 A Blob, a bill's PDF say, is held beside the records, named by its ID, with a pointer in a Sequence (records.md
 Section 5.2): a file in the file backend, an object in S3 beside DynamoDB. A Node with little room MAY decline Blobs
-(replication.md Section 7.2).
+(replication.md Section 7.2). The file backend keeps a Blob at `blobs/<split>/<ID>`, split by a CRC32 of the ID as a
+Sequence's directory is (Section 4.1), with `<ID>.json` beside it holding the SHA-256 and length of its bytes, written
+last, so that a Blob is held only once both are, and checked on every read. A Blob is never changed: other bytes under
+an ID already held are refused.
 
 ## 6. The DynamoDB backend
 
@@ -277,6 +312,19 @@ Every change to the design is checked against this backend before it is accepted
 the Node can work out; no partition taking a Domain's heavy traffic, a series being a Sequence of its own and the feed a
 Lane for each writer; the same hash keys on every backend, so that a record is copied between them unchanged; and items
 and Sequences small.
+
+**What any cloud store must provide.** A cloud backend MUST provide five things, and the design MUST NOT come to depend
+on anything beyond them, so that a second cloud is a backend of its own rather than a redesign (Appendix A.2):
+
+1. items addressed by a hash key, with a Query over a range of sort keys within one hash key, paged, in either order;
+2. an atomic write of a few items in different partitions: a record and its Lane entry, about three items;
+3. a conditional write, for a put and for a writer's summary entry;
+4. an object store for Blobs, with lifecycle deletion;
+5. nothing more: no reliance on streams or triggers, which MAY wake Clients but never carry the feed; no listing by key
+   prefix; no reliance on server-side expiry, since expiry is logical; and no particular consistency, since Lane numbers
+   are dense.
+
+The shape of the summary and the encoding of hash keys, which contain `/`, are each backend's own.
 
 ## 7. Versions of formats
 
@@ -330,6 +378,8 @@ For checking against the masters, this document departs from them as follows:
 - A Version Sequence keeps its Object's heads beside its Versions, so that the current Version is found from the graph
   of Predecessors, not from the order of keys; a put of a Version already held merges its metadata (Section 3.3).
 - foundations.md Appendix A.2, directories on FAT, is Appendix A.1 here, updated for the new names.
+- foundations.md Appendix A.4, portability to Google Cloud Platform, is Appendix A.2 here, with its five requirements
+  in Section 6; a Blob is no longer kept by Content Hash.
 
 ## 11. Open decisions
 
@@ -337,6 +387,8 @@ For checking against the masters, this document departs from them as follows:
 - [ ] **Packing small Sequences** into shared files, if a Domain on a card ever has more than about 100,000 Sequences
       (Appendix A.1).
 - [ ] **The local service**: its socket, its lock and how an application hands over to the next opener (Section 2).
+- [ ] **The local API's version**, as applications built against different versions of bruce-db share one service: the
+      store's format version (Section 7) and a wire version, an older library refusing a newer service.
 - [ ] **A binary line format** in place of JSON lines, which was rejected on 13 November 2026 on the measurements, and
       should be reconsidered only with new ones.
 
@@ -394,3 +446,71 @@ splitting by the low ten bits of a CRC32 of the hash key by default, never a pro
 changing it is a rebuild from a Replica. Directories are designed to hold hundreds of names, never more than a few
 thousand, on FAT32. A Domain with more than a few hundred thousand Sequences on a card needs packing, a further layout
 setting.
+
+### A.2. Portability to a second cloud: Google Cloud Platform
+
+**The question.** The cloud design is written against DynamoDB and S3. Would any of it be a problem on Google Cloud
+Platform (GCP), and what, exactly, does the design require of a cloud store? Analysed 2 December 2026, against Google's
+documentation as it stood that day, as foundations.md Appendix A.4; moved here 18 December 2026.
+
+**What the design requires of a cloud store.** Working through Lanes, Full Copies and tiering (replication.md Sections
+4, 5 and 7), the design uses five things and nothing else:
+
+1. Items addressed by a hash key, with a Query over a range of sort keys within one hash key, paged, in either order.
+2. An atomic write of a few items in different partitions: the record and its Lane entry, about three items.
+3. A conditional write, for a writer's summary entry and for the fencing number of a leased Lane.
+4. An object store for Blobs, with lifecycle deletion.
+5. No more than that: no reliance on streams or triggers, since Replication is pulled, though a backend MAY use them
+   to wake Clients (replication.md Section 8); no listing by key prefix; no reliance on server-side expiry, since expiry
+   is logical; no particular consistency, since Lane numbers are dense.
+
+**The GCP stores against that list.**
+
+| Store | Range Query | Multi-item transaction | Verdict |
+| --- | --- | --- | --- |
+| Firestore, Native mode | Yes, by composite index or a subcollection per hash key | Yes | The DynamoDB equivalent |
+| Cloud Spanner | Yes | Yes | Fits, at a fixed monthly cost |
+| Cloud Bigtable | Yes, by row-key range | Single row only | Ruled out by requirement 2 |
+| Cloud Storage | n/a | n/a | S3's equivalent for Blobs; lifecycle rules delete |
+
+Firestore in Datastore mode is to be avoided: its limit of one write a second per entity group would throttle a whole
+Sequence if the hash key were the parent entity. Native mode has no such limit on subcollections.
+
+**Firestore's limits, from its documentation.** Since 29 March 2023 a transaction or batched write has no limit on the
+number of documents; what binds is the request size of 10 MiB and the transaction time limit of 270 seconds, with 60
+seconds idle. A document is at most 1 MiB, against DynamoDB's 400 KB. Firestore no longer states a write rate limit on
+a single document, saying that the sustainable rate depends on the workload, but it warns against monotonically
+increasing document IDs and fields, and gives one hard figure: a collection with an indexed field which increases
+sequentially, as a Lane's counter does, may be written at most 500 times a second. That is the Firestore equivalent of
+DynamoDB's 1,000 writes a second to one partition, and it bounds one Lane's rate in the same way. Firestore's expiry
+deletes within about a day of the time set, which logical expiry already assumes. Firestore is strongly consistent, but
+dense Lane numbers are still needed, as a writer's own concurrent transactions can commit out of order.
+
+**Spanner's cost.** Spanner's capacity is specified in multiples of 100 processing units, the smallest instance being
+100, which Google says may show non-linear scaling and intermittent latency. Standard edition is $0.030 per 100
+processing units per hour per replica, and a regional configuration has three replicas, so the smallest instance is
+about $0.09 an hour, about $65 a month before storage. Spanner therefore suits an operator running a service for many
+Domains, not a household deploying a store of its own, for which Firestore's per-operation pricing is right.
+
+**Two findings which changed the design.** First, the summary. As first written, each SC had a summary partition with
+one item per writer, updated with every record. Firestore charges per document read, so a reader of 200 SCs with 20
+writers each would be billed 4,000 reads for the summaries of one pull, some twenty to forty times DynamoDB's cost for
+the same pull. The same partition had a problem on DynamoDB too: every writer of an SC updates an item in one partition,
+and 20 edge servers at 100 records a second is twice what one DynamoDB partition accepts. Both are removed by
+coalescing: a writer updates its summary entry at most about once a second, outside the record's transaction, and a
+reader accepts a summary up to a second stale, which replication.md Section 4.3 requires; and the summary's shape is the
+backend's choice, one item per writer on DynamoDB and one document per SC with a field per writer on Firestore. Second,
+hash keys contain `/`, which a Firestore document ID cannot, so a backend encodes the hash key or uses the document
+hierarchy; this is the backend's contract, not the design's.
+
+**What transfers unchanged.** IDs spread over the key space, as every hash key but a Lane's counter does, are exactly
+what Firestore, Spanner and DynamoDB all want, since each warns against sequential keys. A Lane's key begins with an SC
+ID and a writer, so distinct Lanes spread across the key space, and only one Lane's own rate is sequential. Blobs in
+Cloud Storage, lifecycle deletion, and the Full Copy over paged Queries need no change.
+
+**Constraint.** A cloud backend MUST provide the five things listed above and the design MUST NOT come to depend on
+anything beyond them, so that a second cloud remains a backend of its own rather than a redesign; a backend's stream
+may wake application code but following the Lanes must always suffice. A writer's summary entry is updated at most
+about once a second, outside the record's transaction, and a reader tolerates that lag. The shape of the summary, and
+the encoding of hash keys, are the backend's. On GCP the reference backend would be Firestore in Native mode with Cloud
+Storage; Spanner is an operator's choice; Bigtable is unsuitable.

@@ -13,7 +13,7 @@ It does not specify who may read or write a record, which is for the Security Co
 Domain, which is [perimeters.md](perimeters.md); how records move between Nodes, which is
 [replication.md](replication.md);
 or how they are protected, which is for the Protection document. It supersedes Sections 2.2, 3, 4 and 7.4 of
-[foundations.md](foundations.md).
+foundations.md.
 
 ### 1.2. Conventions
 
@@ -173,7 +173,7 @@ Node constructs the same name for it.
 | A Key, a Device | 0 | a Node of its Domain |
 | A Policy, a CipherSuite, a Binding | 0 | the publisher; bruce-db's in Section 6.3's ranges |
 | An Object, its first Version | 0, or 1 | the writing Node, from its sub-Block or as an Index under a Base ID of its own |
-| A later Version of an Object | any; 1 expected | the writing Node: its Base ID, and an Index of its store's generation and Journal number |
+| A later Version of an Object | any; 1 expected | the writing Node: its Base ID, and an Index it counts, reserved under a mark (bruce-id.md Section 8) |
 | A Sequence | its Descriptor's; 0 for an Observation Sequence | its Descriptor's Object ID |
 | A Blob | 0, or 1 | the Node which stores it |
 | An Exception | 9 | its handler's Domain Exceptions Sequence's Base ID and the digest of its subject |
@@ -207,8 +207,9 @@ MAY leave Observations out of its Record Index, and Exceptions likewise, whose T
 (exceptions.md Section 3.2). A read which names the kind it expects is then one operation either way: an Object's
 Version through the Record Index, an Observation at the place its ID gives. A read of unknown kind looks in the Record
 Index and, finding no entry, for an Observation at the place the ID gives, two operations, and returns the record as the
-kind it found. For now every Node leaves Observations out; a store with room to spare, such as one on DynamoDB, might
-keep them.
+kind it found; where the ID's Base ID is an Observation Sequence the Node knows, it looks at the place first, since the
+ID space is the Observations' (exceptions.md Section 6.1). For now every Node leaves Observations out; a store with room
+to spare, such as one on DynamoDB, might keep them.
 
 An ID names one Version, one Observation or one Exception, never two of them (Section 2.1), and its Type and Base ID say
 which it can be: a Simple ID only an Object's Version, since an Observation's ID is Indexed; a Type 9 ID only an
@@ -218,7 +219,7 @@ Observation Sequences, whose Descriptors it holds, which are few, so it tells wh
 checked with one read, of the one place the record could be, which the put reads anyway: the Record Index for a Version,
 the place its ID gives for an Observation or an Exception. A Version with an Indexed ID admitted under an Observation
 Sequence's ID before that Observation Sequence's Descriptor reached the Node is found when it does, as a Domain
-Exception (exceptions.md Section 6).
+Exception (exceptions.md Section 6.1).
 
 The Record Index is also how a duplicate ID is found. A Version ID names one Version for ever, and a Node adding a
 Version whose Version ID it already holds with different submission bytes has found a Node which issued an ID twice,
@@ -230,11 +231,11 @@ each admitted one of the two before either saw the other, every Node holding bot
 tie-break (Section 6.1), so that every Node serves the same one. A duplicate is a Domain Exception
 ([exceptions.md](exceptions.md) Section 5): both records are kept until it is resolved.
 
-This is **Rule 6** of [domains.md](domains.md) Section 2.5. A Node which issues IDs checks each against its own Record
+This is **Rule 5** of [domains.md](domains.md) Section 2.5. A Node which issues IDs checks each against its own Record
 Index before using it, so that a Node at fault, such as one whose counter went back, finds its own duplicate before
 anything it wrote leaves it. A Node's Record Index lacks only what it issued and no longer holds, which happens when its
-store is restored or rebuilt; the store then has a new generation (backends.md Section 4.7), and a Node MUST NOT issue
-from a sub-Block granted to an earlier generation of its store, but asks for a new one. A duplicate found anywhere else,
+store is restored or rebuilt; such a store comes back as a new Node, with a sub-Block of its own (domains.md Section
+2.2), so that it never issues again what the old one did. A duplicate found anywhere else,
 by a Trusted Node receiving a Node's records, is therefore a fault the Node's own checks did not catch, or the work of a
 hostile Node, and is handled as one (exceptions.md Section 5). A Client Node's Record Index also lets references to the
 records it holds resolve offline.
@@ -274,15 +275,15 @@ one line (Section 2.5), and signs its bytes; a verifier verifies the bytes it fi
 serialised again to check anything, so a store, a schema version which does not know a field, or a library which spells
 a number differently can break no signature. A reader parses the text for its fields. A statement about what is already
 in the record is **countersigned**: its signer signs the submission's bytes followed by its own statement's, each
-preceded by its length in bytes, so that the signature binds the statement to the exact bytes the signer read, and a
-verifier, which holds the submission in the record, checks it with no hash of its own. A reviewer's and a Notary's
-statements are countersigned. What is not in the record is carried whole, as a text with its signature: the Notary's
-statement carries the reviewer's Review whole, since nothing else holds it. The same rule one level down makes the
-payload a string, never JSON embedded in the submission, so that the bytes a reader decrypts or hands to an application
-are the bytes in the record, and a clear and an encrypted payload have one shape, which no store parses, indexes or
-normalises. The payload names no key: the Security Context's record says whether its payloads are encrypted, fixed when
-the SC is made, and a member holds the key for a period through a SecurityContextMemberKey (domains.md Section 4.7;
-record-types.md Section 4.4).
+preceded by its length in bytes, as eight bytes, most significant first, so that the signature binds the statement to
+the exact bytes the signer read, and a verifier, which holds the submission in the record, checks it with no hash of its
+own. A reviewer's and a Notary's statements are countersigned. What is not in the record is carried whole, as a text
+with its signature: the Notary's statement carries the reviewer's Review whole, since nothing else holds it. The same
+rule one level down makes the payload a string, never JSON embedded in the submission, so that the bytes a reader
+decrypts or hands to an application are the bytes in the record, and a clear and an encrypted payload have one shape,
+which no store parses, indexes or normalises. The payload names no key: the Security Context's record says whether its
+payloads are encrypted, fixed when the SC is made, and a member holds the key for a period through a
+SecurityContextMemberKey (domains.md Section 4.7; record-types.md Section 4.4).
 
 Both IDs are in the submission, so the Author's signature covers them; a Notary confirms them, and adds nothing to the
 value.
@@ -295,9 +296,9 @@ A Node given a record it holds, the same ID and the same submission bytes, alrea
 metadata. It verifies each Notarisation it does not hold, its signature, that its Notary held Serve on its Domain's Root
 SC at its time, and that it names the signature before it, and adds it; it removes none. Since each Notarisation names
 the one before, a record's Notarisations form a tree rooted at the Author's signature, and two copies merge to the union
-of theirs. A Notarisation which does not verify is not added, and is a Domain Exception (exceptions.md Section 6). What
-is the Node's own stays as it was: its Lane, and its marks on a record of its own which is pending or refused (Section
-4.5).
+of theirs. A Notarisation which does not verify is not added, and is a Domain Exception (exceptions.md Section 6.2).
+What is the Node's own stays as it was: its Lane, and its marks on a record of its own which is pending or refused
+(Section 4.5).
 
 ### 3.2. The sort key, the signing time and the expiry
 
@@ -580,12 +581,17 @@ outcome record beside the Proposal. A Proposal MAY carry an expiry, which is a r
 learns the outcome by Replication; nothing is sent anywhere. The same shape serves a request to join a Domain. A request
 to delete is never sent to another Domain, which deletes by its own Policies (peering.md Section 8.5).
 
-The single place of decision is the Owned Sequence itself, not a single process. A write to an Owned Sequence MUST name
-as its Predecessor the Sequence's current head, and the Perimeter MUST refuse a write whose Predecessor is not the head.
-Any number of instances of the decider may therefore run at once: two which take the same Proposal both attempt a
-write, one succeeds, and the other sees the new head, reads again and finds the Proposal decided. The order of
-decisions is the order of the Owned Sequence's Versions, which every copy sees alike. No lease or fencing row is needed,
-and the rule is trivially satisfied by a single decider on a device.
+The single place of decision is the Owned Sequence's **sequencer**, the one Trusted Node its Descriptor names, which
+alone admits its Versions, so that one store decides their order; any other Node refuses one, naming the sequencer to
+submit it to. Each Version takes the next **position**, one after the head's, as its sort key, written in twenty digits
+so that the keys sort as the positions count, and the sequencer refuses any other. Any number of instances of the
+decider may therefore run at once: two which take the same Proposal both attempt the next position, one succeeds, and
+the other is refused, reads the new head and finds the Proposal decided. The order of decisions is the order of the
+positions, which every copy sees alike, and a Version's Predecessors keep their meaning, the earlier Versions of its own
+Object, none for a new one. No lease or fencing row is needed, and the rule is trivially satisfied by a single decider
+on a device. While the sequencer is down nothing is written to the Sequence, though Proposals still are; moving the
+role, cleanly or by force, is future work (domains.md Section 8). The Owning Principal needs no Write in the SC: owning
+the Sequence is the permission. The first Owned Sequence is the Domain's sub-Blocks (domains.md Section 2.2).
 
 ## 8. Keys and storage
 
@@ -593,14 +599,14 @@ A hash key is `<Domain ID>/<Kind>/<Sequence ID>`, each ID in Canonical form; an 
 ID>`, its Base ID being its Observation Sequence's ID, and its sort key its ID's Index (Section 2.2). The Domain is the
 record's owning Domain, the Domain whose SC it is in (Section 4.4), so that a Node tells its own records from its copies
 of another Domain's by the first part of the key, and an Object's Versions are under one hash key whichever Domain wrote
-each. The Kind is bruce-db's: `principal`, `security.*` and `directory` for System Entities, among them `security.keys`
-for the SecurityContextMemberKeys, kept apart so that a backup can be made without them (protection.md Section 6.6),
-`exceptions` for the Domain Exceptions Sequences, `local` for a Client Node's Local Exceptions, which Replication never
-sends (exceptions.md Section 2.1), and `data` for every Application Sequence; an application never defines one. A hash
-key therefore names no application thing: a server, a backup or DynamoDB sees `<Domain ID>/data/<Sequence ID>` and
-learns nothing of which applications are in use or what is kept. DynamoDB places an item by a hash of its whole
-partition key, so the keys spread over its partitions, and listing by prefix, which DynamoDB cannot do, is never relied
-upon.
+each. The Kind is bruce-db's: `principal`, `security.*` and `directory`, each SC's directory of Attestations (domains.md
+Section 3.6), for System Entities, among them `security.keys` for the SecurityContextMemberKeys, kept apart so that a
+backup can be made without them (protection.md Section 6.6), `exceptions` for the Domain Exceptions Sequences, `local`
+for a Client Node's Local Exceptions, which Replication never sends (exceptions.md Section 2.1), and `data` for every
+Application Sequence; an application never defines one. A hash key therefore names no application thing: a server, a
+backup or DynamoDB sees `<Domain ID>/data/<Sequence ID>` and learns nothing of which applications are in use or what is
+kept. DynamoDB places an item by a hash of its whole partition key, so the keys spread over its partitions, and listing
+by prefix, which DynamoDB cannot do, is never relied upon.
 
 On disk, every Sequence is placed in a directory by a CRC32 of its hash key, as DynamoDB places an item by a hash of its
 partition key, so that the spread is even whatever kind of ID the Sequence has; the function is a setting of the store
@@ -671,7 +677,7 @@ For checking against the master, this document departs from foundations.md as fo
   version of this document had the admitting Trusted Node assign them, which made every write wait for one.
 - A Sequence's ID is its Descriptor's Object ID, not a hash of the Descriptor; a schema's ID is allocated, not
   derived from the publisher's Key.
-- A Trusted Node which admits others' records keeps a Record Index (Section 2.7, Rule 6): foundations.md's hashes both
+- A Trusted Node which admits others' records keeps a Record Index (Section 2.7, Rule 5): foundations.md's hashes both
   named and checked what they referred to, and once IDs were allocated an ID said neither where its record was nor
   whether two records claimed it. The index answers both, and a duplicate ID is a Domain Exception (exceptions.md).
 - Notarisation is a chain, one entry per Perimeter crossed, each signed by its Notary.

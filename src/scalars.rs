@@ -1,7 +1,7 @@
 //! The Rust types of the scalars in bruce-db's record schema, `graphql/records.graphql`, which build.rs maps them to.
 //!
-//! Each is read strictly, in exactly the form record-types.md gives for it, and written in that form, so that a value has
-//! one spelling in a record.
+//! Each is read strictly, in exactly the form record-types.md gives for it, and written in that form, so that a value
+//! has one spelling in a record.
 
 use std::fmt::{self, Display};
 
@@ -57,6 +57,11 @@ impl Date {
     /// The date given.
     pub fn new(date: time::Date) -> Date {
         Date(date)
+    }
+
+    /// Today's date in UTC, as a verifier dates its checks.
+    pub fn today() -> Date {
+        Date(OffsetDateTime::now_utc().date())
     }
 
     /// The date.

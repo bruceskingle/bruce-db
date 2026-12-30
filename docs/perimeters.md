@@ -142,7 +142,7 @@ The Trusted Node MUST make the following checks, and MUST admit nothing if any f
    Domain is in an SC where the Foreign Members Policy, resolved up the tree to the nearest Binding, allows one, and a
    write into an SC under Review has the compliance function's acceptance (Section 5). A critical Binding whose Policy
    the Node does not know stops the Node serving the Domain at all (domains.md Section 5).
-5. **Time.** The signing time is not beyond the Node's own clock by more than a margin, _recommended_ five minutes,
+5. **Time.** The signing time is not beyond the Node's own clock by more than a margin, _recommended_ 60 seconds,
    which would be the sign of a clock which is wrong; one in the past is a claim, kept as written (records.md Section
    3.2). A security record, a Key, a Device, a Membership, a Delegation or a Node's record, is in force from the
    Notary's time, never from its signing time, so that none is backdated and a Key is never used before it was admitted,
@@ -396,7 +396,7 @@ the Read member he is, authenticated by his signature, and by the Peering's Shar
 
 - [ ] **The review timeout**: how long a Trusted Node waits for a compliance function, and whether it then refuses the
   submission or holds it and answers the Client "pending".
-- [ ] **The clock margin**: five minutes is recommended; whether a Domain may set it by a Binding.
+- [ ] **The clock margin**: 60 seconds is recommended (decided 30 Dec 2026), as the code allows; whether a Domain may set it by a Binding.
 - [ ] **Rejected submissions**: whether a rejection is recorded anywhere but in the answer to the Client, for audit, and
   for how long a Node keeps it to answer a retry.
 - [ ] **A refused Transfer**: whether the report in the Peering Security Context is required or recommended, and whether

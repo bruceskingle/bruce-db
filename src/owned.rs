@@ -16,7 +16,7 @@ use crate::storage::{FileStorage, Flow};
 const POSITION_DIGITS: usize = 20;
 
 /// The characters of a Canonical ID, in order, of which a Prefix is made.
-const CANONICAL: &[u8; 32] = b"0123456789ABCDFGHJKLMNPQRSTVWXYZ";
+pub(crate) const CANONICAL: &[u8; 32] = b"0123456789ABCDFGHJKLMNPQRSTVWXYZ";
 
 /// The sort key of the Version at a position in an Owned Sequence: the position, from 1, in digits enough that the
 /// keys sort as the positions count.

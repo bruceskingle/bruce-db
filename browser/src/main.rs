@@ -10,30 +10,53 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 use model::{Model, load_or_error, path_from_args, picks_from_args};
 
-/// The window's styles, inline, so that the app needs no bundled assets and runs with `cargo run`.
+/// The window's styles, inline, so that the app needs no bundled assets and runs with `cargo run`: Bruce's Smart Home's
+/// look, its colours, fonts, buttons and fields taken from its `main.css`, so that the two apps look like one family.
 const CSS: &str = r#"
-body { margin: 0; font-family: -apple-system, system-ui, sans-serif; font-size: 13px; color: #222; background: #fafafa; }
-.top { padding: 8px 12px; border-bottom: 1px solid #ddd; display: flex; gap: 8px; align-items: center; background: #fff; }
-.top input { flex: 1; padding: 4px 6px; font-family: ui-monospace, monospace; font-size: 12px; }
-.top .domain { font-weight: 600; }
-.columns { display: grid; grid-template-columns: 320px 300px 1fr; height: calc(100vh - 45px); }
-.column { overflow: auto; border-right: 1px solid #ddd; }
-.kind { padding: 6px 10px; font-weight: 600; color: #666; text-transform: uppercase; font-size: 11px; background: #f0f0f0; }
-.item { padding: 6px 10px; cursor: pointer; border-bottom: 1px solid #eee; }
-.item:hover { background: #eef4ff; }
-.item.selected { background: #d6e6ff; }
-.item .sub { color: #777; font-size: 11px; margin-top: 2px; }
-.count { color: #999; font-size: 11px; float: right; }
-.detail { padding: 12px 16px; }
-.detail h3 { margin: 14px 0 6px; font-size: 13px; }
-.fields { display: grid; grid-template-columns: 150px 1fr; gap: 3px 10px; }
-.fields .name { color: #666; }
-.fields .value { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }
-pre { background: #fff; border: 1px solid #ddd; padding: 8px; font-size: 12px; overflow: auto; }
-.ok { color: #1a7f37; font-weight: 600; }
-.failed { color: #c0392b; font-weight: 600; }
-.error { padding: 16px; color: #c0392b; }
-.hint { padding: 16px; color: #777; }
+:root {
+  --bg: #0f1116; --accent: #06b6d4; --header: #dfc289; --ok: #4caf6a; --invalid: #ad4646; --muted: #9aa6b2;
+  --glass: rgba(255,255,255,0.03); --line: rgb(61, 61, 61); --field: #1a1a1f; --selected: rgb(45, 45, 60);
+  color-scheme: dark;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: #ffffff; overflow: hidden;
+  font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial; font-size: 14px; }
+.top { padding: 10px 16px; border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; gap: 12px;
+  align-items: center; }
+.top .domain { color: var(--header); font-weight: 600; }
+.top .totals { color: var(--muted); }
+input { flex: 1; background: var(--field); color: #b0b0b0; border: 1px solid #404045; border-radius: 4px;
+  padding: 8px 12px; font-family: ui-monospace, monospace; font-size: 13px; }
+input:focus { background: #252530; color: #d0d0d0; border-color: #505055; outline: none; }
+button { background: #2a2a2f; color: var(--accent); border: 1px solid #404045; border-radius: 4px;
+  padding: 8px 20px; font-size: 14px; cursor: pointer; transition: all 0.2s ease; }
+button:hover { background: #353540; color: #d0d0d0; border-color: var(--accent); }
+.columns { display: grid; grid-template-columns: 320px 300px 1fr; height: calc(100vh - 57px); }
+.column { overflow: auto; border-right: 1px solid rgba(255,255,255,0.06); padding: 6px 0; }
+.column::-webkit-scrollbar { width: 12px; }
+.column::-webkit-scrollbar-thumb { background-color: #b0b0b0; border-radius: 6px; border: 3px solid var(--bg); }
+.kind { padding: 12px 16px 4px; color: var(--header); font-size: 12px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.04em; }
+.item { margin: 1px 8px; padding: 0.45rem 0.65rem; border-radius: 10px; cursor: pointer; color: var(--muted);
+  transition: background 150ms; overflow-wrap: anywhere; }
+.item:hover { background: var(--glass); color: #e6f6fb; }
+.item.selected { background: var(--selected); color: var(--accent); }
+.item .sub { color: var(--muted); font-size: 12px; margin-top: 2px; opacity: 0.8; }
+.count { color: var(--muted); font-size: 12px; float: right; }
+.detail { padding: 12px 20px; }
+.detail h3 { color: #b0b0b0; font-size: 16px; margin: 20px 0 8px; }
+.fields { display: grid; grid-template-columns: 170px 1fr; gap: 4px 12px; }
+.fields .name { color: var(--header); }
+.fields .value { color: #d0d0d0; font-family: ui-monospace, monospace; font-size: 13px; word-break: break-all; }
+.fields + .fields { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+pre { background: var(--field); color: #d0d0d0; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  font-size: 13px; overflow: auto; }
+pre.raw { white-space: pre-wrap; word-break: break-all; color: #b0b0b0; }
+.ok { color: var(--ok); font-weight: bold; }
+.failed { color: var(--invalid); font-weight: bold; }
+.error { padding: 16px; color: var(--invalid); font-weight: bold; }
+.hint { padding: 16px; color: var(--muted); }
 "#;
 
 fn main() {
@@ -83,7 +106,7 @@ fn App() -> Element {
         div { class: "top",
             if let Some(Ok(model)) = loaded() {
                 span { class: "domain", title: "{model.root.display()}", "Domain {model.domain}" }
-                span { "{model.sequences.len()} Sequences, {model.keys} Keys" }
+                span { class: "totals", "{model.sequences.len()} Sequences, {model.keys} Keys" }
             }
             input {
                 value: "{path}",
@@ -188,6 +211,8 @@ fn Columns(model: Shared, sequence: Signal<Option<usize>>, record: Signal<Option
                     }
                     h3 { "Payload" }
                     pre { "{view.payload}" }
+                    h3 { "Payload as stored" }
+                    pre { class: "raw", "{view.raw_payload}" }
                     h3 { "Notarisations ({view.notarisations.len()})" }
                     for (number , notarisation) in view.notarisations.iter().enumerate() {
                         div { class: "fields", key: "{number}",

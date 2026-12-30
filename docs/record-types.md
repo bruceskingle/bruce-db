@@ -987,6 +987,11 @@ type SecurityContext {
   domainExceptions: BruceId
   "Where it does not: the SC whose handler handles them, which gives it no Permission on this SC; fixed when it is made."
   exceptionsParent: BruceId
+  """
+  On a Principal's own SC (domains.md Section 3.3): that Principal, fixed when the SC is made, so that what is kept
+  there for it, its Memberships' reverse entries and a Node's ID marks, is found from the SC (domains.md Section 6).
+  """
+  principal: BruceId
 }
 
 """

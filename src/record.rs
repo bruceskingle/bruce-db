@@ -30,7 +30,8 @@ use crate::scalars::{Bytes, SignedText, Time};
 pub const SUITE_1: BruceId = BruceId::from_literal("1-000-002-001");
 
 /// How far ahead of the admitting Node's clock a signing time may be, for clocks which are a little apart; anything
-/// later is the sign of a clock which is wrong, and is refused (perimeters.md Section 4.1).
+/// later is the sign of a clock which is wrong, and is refused (perimeters.md Section 4.1, check 5, the margin it
+/// recommends). A signed request to a Node is held to it either way (replication.md Section 3.5).
 pub const CLOCK_ALLOWANCE: time::Duration = time::Duration::seconds(60);
 
 /// Composes a signed text from a record: one line of compact JSON, as every library writes by default, with no line

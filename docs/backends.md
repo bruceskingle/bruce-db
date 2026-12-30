@@ -162,6 +162,8 @@ device's card, without touching it.
     2026/12/10.jsonl                           records whose sort keys start with a date: a file a day
   blobs/<split>/<Blob ID>                      a Blob
   damaged.json                                 where damage was found, for repair (replication.md Section 7.3)
+  cursors.json                                 the Cursor of each Node it pulls from (replication.md Section 3.2)
+  held-aside.json                              records received and not yet verifiable (replication.md Section 3.4)
 ```
 
 - **Names are Canonical IDs**, whose alphabet has digits and capitals only, so that a name survives a file system which
@@ -239,7 +241,9 @@ removes with what it marks. The Journal also holds a batch's commit (Section 4.2
 compaction does not copy.
 
 A record's Notarisations are kept in its metadata on its own line, beside the value, so that a record read from a file
-is whole. A copy of a held Version which arrives with more Notarisations, after crossing another Perimeter, is stored
+is whole. A Version's line also holds, beside the record's fields, `supersedes`: the IDs of the Versions of its Object
+which it superseded and the store dropped, and those they had (records.md Section 6.2), about 30 bytes each, so that the
+feed and a Full Copy read them with the record. A copy of a held Version which arrives with more Notarisations, after crossing another Perimeter, is stored
 as a new line with the Notarisations of both, and compaction keeps the fuller one.
 
 Each line ends with its checksum, a CRC32 of the line before it was added, so that a line damaged on disk, a bit flipped
@@ -265,7 +269,10 @@ record is then missing until a peer repairs it.
 `state.json` holds the layout's settings, the store's generation, the Journal's next number and what compaction has
 reached; `format.json` holds the layout's version (Section 7); `observation-sequences.json` the IDs of the Observation
 Sequences the store knows from their Descriptors, which it holds in memory to tell which IDs are Observations' only
-(records.md Section 2.7). The high-water mark of the IDs a Node issues is not state of the store but a record, an
+(records.md Section 2.7); `cursors.json` the Cursor of each Node the store's Node pulls from, and `held-aside.json` the
+records it received and could not yet verify (replication.md Sections 3.2 and 3.4), both the Node's own, never
+replicated. A Cursor is written after the page it covers is stored, so that a Node which stops between the two pulls
+the page again, which changes nothing (replication.md Section 2, property 3). The high-water mark of the IDs a Node issues is not state of the store but a record, an
 IdMark, in the Node's ID marks in its own SC (bruce-id.md Section 8; domains.md Section 6), so that it replicates and
 survives a rebuild. The Node reserves 128 IDs at a time, `40` in the Canonical form, writing the new mark before it
 issues any of them, and the mark's Version takes the last ID of its reservation, so that it needs no ID from elsewhere.

@@ -40,8 +40,10 @@ pub struct RecordView {
     pub summary: String,
     /// The record's fields, each a name and its value.
     pub fields: Vec<(String, String)>,
-    /// The payload, pretty-printed if it is JSON.
+    /// The payload, pretty-printed if it is JSON, with any JSON it holds in a string shown as JSON too.
     pub payload: String,
+    /// The payload as stored, character for character, so that what was signed can be seen as it is.
+    pub raw_payload: String,
     /// Each Notarisation's fields.
     pub notarisations: Vec<Vec<(String, String)>>,
     /// Whether the record checks, or why not.
@@ -203,6 +205,32 @@ fn attestation_view(record: &Item, keys: &KeyMap, storage: &FileStorage) -> Vec<
     fields
 }
 
+/// JSON with every string inside it which holds a JSON object or array, such as the payload an index entry carries of
+/// the record it indexes, replaced by what it holds, so that it is shown as JSON rather than as one quoted line. Other
+/// strings, even ones which would parse, e.g. `"123"`, are left as they are.
+fn destringify(json: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match json {
+        Value::String(text) => {
+            let trimmed = text.trim_start();
+            if (trimmed.starts_with('{') || trimmed.starts_with('['))
+                && let Ok(inner) = serde_json::from_str::<Value>(&text)
+            {
+                return destringify(inner);
+            }
+            Value::String(text)
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(destringify).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(name, value)| (name, destringify(value)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 /// A record, turned into text.
 fn record_view(record: &Item, keys: &KeyMap, storage: &FileStorage) -> RecordView {
     let value = record.value();
@@ -216,10 +244,11 @@ fn record_view(record: &Item, keys: &KeyMap, storage: &FileStorage) -> RecordVie
     }
     let pretty = |payload: &String| {
         serde_json::from_str::<serde_json::Value>(payload)
+            .map(destringify)
             .and_then(|json| serde_json::to_string_pretty(&json))
             .unwrap_or_else(|_| payload.clone())
     };
-    let (summary, payload) = match read::<Record>(value.submission()) {
+    let (summary, payload, raw_payload) = match read::<Record>(value.submission()) {
         Ok(submission) => {
             fields.push(("Kind of record".to_string(), submission.typename().to_string()));
             if let Record::Object(object) = &submission {
@@ -228,7 +257,7 @@ fn record_view(record: &Item, keys: &KeyMap, storage: &FileStorage) -> RecordVie
             fields.push(("Security Context".to_string(), short(submission.security_context())));
             fields.push(("Author".to_string(), short(submission.author())));
             fields.push(("Signed at".to_string(), submission.signed_at().to_string()));
-            let payload = match &submission {
+            let (payload, raw_payload) = match &submission {
                 Record::Object(object) => {
                     if let Some(actor) = object.actor() {
                         fields.push(("Actor".to_string(), short(actor)));
@@ -241,16 +270,19 @@ fn record_view(record: &Item, keys: &KeyMap, storage: &FileStorage) -> RecordVie
                         let predecessors: Vec<String> = object.predecessors().iter().map(short).collect();
                         fields.push(("Predecessors".to_string(), predecessors.join(", ")));
                     }
-                    pretty(object.payload())
+                    (pretty(object.payload()), object.payload().clone())
                 }
                 Record::Observation(observation) => {
                     fields.push(("Content type".to_string(), observation.content_type().clone()));
-                    pretty(observation.payload())
+                    (pretty(observation.payload()), observation.payload().clone())
                 }
                 Record::Exception(exception) => {
                     fields.push(("Exception".to_string(), format!("{:?}", exception.kind())));
                     fields.push(("Subject".to_string(), short(exception.subject())));
-                    serde_json::to_string_pretty(&exception).unwrap_or_default()
+                    (
+                        serde_json::to_string_pretty(&exception).unwrap_or_default(),
+                        serde_json::to_string(&exception).unwrap_or_default(),
+                    )
                 }
             };
             (
@@ -261,9 +293,10 @@ fn record_view(record: &Item, keys: &KeyMap, storage: &FileStorage) -> RecordVie
                     submission.signed_at()
                 ),
                 payload,
+                raw_payload,
             )
         }
-        Err(error) => (format!("unreadable: {error:#}"), String::new()),
+        Err(error) => (format!("unreadable: {error:#}"), String::new(), String::new()),
     };
     fields.push(("Signed by Key".to_string(), short(value.signature().key())));
     fields.push(("Came through Node".to_string(), short(record.metadata().node_id())));
@@ -292,6 +325,7 @@ fn record_view(record: &Item, keys: &KeyMap, storage: &FileStorage) -> RecordVie
         summary,
         fields,
         payload,
+        raw_payload,
         notarisations,
         check: check(record, keys).map(|_| ()).map_err(|error| format!("{error:#}")),
         attestation: if record.hash_key().contains(&format!("/{}/", directory::KIND)) {

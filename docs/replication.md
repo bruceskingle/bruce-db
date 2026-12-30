@@ -102,11 +102,32 @@ record it depends on: a data record before the Membership which let its Author w
 sub-Block whose grant has not yet arrived (domains.md Section 2.2). A receiving Node which cannot yet verify a record
 because a record it depends on is missing MUST NOT store it as valid and MUST NOT refuse it as invalid: it holds it
 aside, advances its Cursor, and checks it again when its next pulls bring what was missing. A record held aside for
-longer than a Node's limit, _recommended_ a day, is reported, not dropped, so that the gap is visible. Security records
+longer than a Node's limit, _recommended_ a day, is reported, not dropped, so that the gap is visible. A record signed
+with Keys the Node holds which does not verify against them is not waiting for anything: it is reported, as
+`NOTARISATION_INVALID`, and neither stored nor held aside. Security records
 travel in the same feed as data from a single-writer Node, so in a household the wait is short; across Lanes it is the
 case Section 4 makes common.
 
-### 3.5. A household
+### 3.5. Over HTTP
+
+A Node serves its feed at `GET /bruce-db/v1/<Domain ID>/changes?generation=<g>&after=<n>&limit=<l>`, answering a page
+as JSON, or that the Cursor is too far behind, and a reader proves which Principal it is by signing each request: the
+header `Authorization: BruceDB key="<Key ID>", time="<signing time>", signature="<Base64>"` carries its Key's
+signature over the method, the target as sent and the time. The Node verifies it against the Keys it holds, a current
+signing Key of a Principal the Domain knows, and refuses one signed further from its own time, before or after, than
+the margin its Notary allows a signing time, 60 seconds (perimeters.md Section 4.1, check 5), so that it keeps nothing
+about its readers (Section 2, principle 2) and a request copied off the network is soon worthless; within the margin a
+copy is answered with what its copier has already seen. The signature authenticates and does not hide: an encrypted SC's payloads stay encrypted, an unencrypted SC's
+travel as they are, which on a household's own network is the case today. A page is at most 1,024 records, 256 unless
+the reader asks otherwise, and is never cut within a batch. The Node holds to that largest page itself, however it is
+asked, over HTTP or by a host's own transport, so that it protects itself whatever its readers do (Section 10, a
+Node's load).
+
+bruce-db gives the request, its signing and checking, and the answer independent of any HTTP library
+(`bruce_db::transport`, `Node::handle`), so that a device's firmware serves them with its own HTTP server; on a computer
+the `http` feature serves and fetches them.
+
+### 3.6. A household
 
 Bruce's two capture devices and his application each pull from the others. A record from device 1 reaches the
 application and, from the application, device 2; it does not come back. Each Node keeps one Cursor for each Node it
@@ -203,35 +224,57 @@ walk of the current state of what it may see, followed by catching up from where
 
 ### 5.2. How
 
-1. **Watermarks.** The reader first takes, from the Node it copies, the number up to which that Node's Sequences are
-   complete, its **watermark**: for a single-writer Node, the highest number its compacted store holds (backends.md
-   Section 4); for a store with Lanes, each Lane's number from the summaries of the SCs it may read.
-2. **What to walk.** It finds the SCs it may read through its Principal's Memberships, and each SC's Sequences through
-   the SC's index of Sequences (domains.md Section 6), never by listing a store.
-3. **The walk.** It reads each Sequence's records, a Volume at a time, newest Volume first, each a page at a time in
-   sort key order, and stores them as it would replicated records, checking each (perimeters.md Section 4.3). A Node
-   which keeps only recent Volumes stops after them.
-4. **Catching up.** It then follows the feed from the watermarks, which brings what changed during the walk, including
-   a record moved into a part of a file the walk had passed.
+1. **Watermarks.** The copy starts at the copying Node's **watermark**, the number up to which its feed has been
+   given: for a single-writer Node, the last number its Journal has given when the copy begins, since its store's
+   reads cover the Journal not yet compacted as well as the Sequences' files (backends.md Section 4); for a store with
+   Lanes, each Lane's number from the summaries of the SCs the reader may read.
+2. **What to walk.** The copying Node walks on the reader's behalf: as a Trusted Node it reads every index, so it finds
+   the SCs from the Domain's SCs and keeps those on which the reader holds Read, Replicate or Serve (Section 3.3), and
+   each SC's Sequences from the indexes which live in it and its index of Sequences (domains.md Section 6), never by
+   listing a store. The Public SC is walked first, as it holds the Keys which verify the rest; in it, each Principal's
+   public records, by the Domain's Principals and Foreign Principals. A Principal's own SC names the Principal, so
+   that its reverse entries and ID marks are found from the SC (domains.md Section 3.3). Each index is read a page at
+   a time from where the walk has got to, never from its start, so that a page costs about what it serves. A page also
+   reads at most 4,096 index entries and records, served or not, and so many queries, and ends where it is when it
+   has, perhaps with no records, so that a reader served little, one with few SCs or a stranger, cannot make the Node
+   read its whole store in one request; the token takes the next page on from there.
+3. **The walk.** The reader is given each Sequence's records a page at a time in sort key order, and stores them as it
+   would replicated records, checking each (perimeters.md Section 4.3), holding aside what it cannot yet verify
+   (Section 3.4). Each Version comes with the IDs of the Versions of its Object which the copying Node dropped as
+   superseded by it (records.md Section 6.2), so that a reader which holds one of them, and never saw the Versions
+   between, knows it is superseded and not a second head; the feed gives them with each Version too. A Sequence is to be walked a Volume at a time, newest Volume
+   first, so that a Node which keeps only recent Volumes stops after them; the walk does not do that yet.
+4. **Catching up.** The reader then sets its Cursor to the watermark and follows the feed from it, which brings what
+   changed during the walk, including a record moved into a part of a file the walk had passed.
 
 The copy's progress is a **token** the copying Node gives with each page and the reader passes back unread: the store's
-generation, the watermark and where the walk has got to, so that the copying Node keeps no state about the copy. If the
-copying Node no longer holds its Journal unbroken from the watermark, because the copy outlasted what it keeps, it
-answers that the copy has expired. The reader keeps what it has, which storing again changes nothing, and starts again
-from a new watermark; a store kept in Volumes (backends.md Section 4.4) restarts only the Volumes which changed.
+generation, the watermark and where the walk has got to: the SC, the part of its walk, the index entry which led to
+the Sequence, if one did, and the hash key and sort key of the last record read,
+so that the copying Node keeps no state about the copy, and a walk resumed after an SC or Sequence was added goes on
+from where it was. If the copying Node's generation has changed, or it no longer holds its Journal back to the
+watermark, because the copy outlasted what it keeps, it answers that the copy has expired. The reader keeps what it has,
+which storing again changes nothing, and starts again from a new watermark, giving up after three tries; a store kept in
+Volumes (backends.md Section 4.4) is to restart only the Volumes which changed.
+
+Over HTTP a page of a copy is `GET /bruce-db/v1/<Domain ID>/copy?limit=<l>&token=<token>`, signed as a request for the
+feed is (Section 3.5), the token, Base64 of its JSON, absent for the first page; `Node::copy_page` answers it, and
+`Node::copy` and `Node::replicate`, which copies when a Node has no Cursor of a peer or is told it is too far behind and
+then pulls, take it. A Node joining a Domain is first given the Founding's records, the trust from which the rest is
+checked, and begins its copy once the Owner's approval is done (domains.md Section 2.7).
 
 ```mermaid
 sequenceDiagram
     participant N as New Node
     participant C as Copying Node
-    N->>C: watermark?
-    C-->>N: generation 3, complete to 18,204
-    N->>C: Sequences of each SC I may read?
-    C-->>N: from each SC's index of Sequences
-    loop each Sequence, newest Volume first
+    N->>C: first page of a copy
+    Note over C: watermark: generation 3, number 18,204
+    C-->>N: records, each with what it superseded, and a token
+    loop each SC the reader may read, each of its Sequences
         N->>C: next page (token)
         C-->>N: records, next token
     end
+    C-->>N: last page: no token
+    Note over N: Cursor = (copying Node, 3, 18,204)
     N->>C: changes after 18,204?
     C-->>N: what changed during the copy
 ```
@@ -321,25 +364,55 @@ For checking against the masters, this document departs from them as follows:
 - A record which arrives before what it depends on is held aside, neither stored as valid nor refused (Section 3.4).
 - The Journal is kept by the hour and compacted hours are kept for catching up, as design.md's "The journal by the
   hour" planned; the file layout itself is backends.md's.
-- The Full Copy finds what to walk through the Principal's Memberships and the SCs' indexes of Sequences, never by
-  listing a store, and walks a Volume at a time.
+- The Full Copy is walked by the copying Node, through the Domain's SCs and the SCs' indexes, never by listing a store,
+  and is to walk a Volume at a time.
 - Repair is specified for the new layout: a Sequence's range, not a DataSet's file.
 - The analysis of Lanes and Serve Node topology, foundations.md Appendix A.3, is Appendix A.1 here.
 
 ## 10. Open decisions
 
 - [ ] **Pages**: the default and largest page, in records or in bytes, and whether a page is cut at a Volume's end.
-- [ ] **How long a record is held aside** before it is reported, and to whom (Section 3.4).
+- [ ] **How long a record is held aside** before it is reported, and to whom (Section 3.4). The code holds one aside
+      for a day, as recommended, then warns in the Node's log, once.
+- [x] **An Object's Versions out of order**: decided (23 Dec 2026): a Node keeps, with each Version, the IDs of the
+      Versions it superseded and dropped (records.md Section 6.2), and a Full Copy serves them with it, so that a store
+      holding an earlier Version settles the later one as superseding it, not as a second head, and an earlier one
+      sent again is stale. The IDs are kept on the Version's line and the feed gives them too, for Lanes (Section 4).
+      Still open: whether they are ever trimmed, since an Object changed often, such as a Node's ID marks, keeps one
+      for each of its Versions.
+- [ ] **The walk's cost**: a page reads its indexes from where the walk has got to, and each Version's superseded IDs
+      with it (23 Dec 2026), but each SC still costs a query for each Sequence which may be in it, most of them empty;
+      a Sequence is not yet walked a Volume at a time, newest first. Each request's own cost is bounded (Section 5.2);
+      how many a Node serves at once is a Node's load (below).
 - [ ] **Leased Lanes** for an SC written to by thousands of Nodes: designed only when such an SC exists (Appendix A.1).
 - [ ] **Notification**: how a Node learns that a peer has new changes without polling, on the local network and from
       a cloud store; a hint only (Section 2).
 - [ ] **Device schedules**: a way for the Nodes of a household not to do heavy work, compaction and Full Copies, at
       once.
+- [ ] **A Node's load**, to be designed with device schedules (Bruce, 30 Dec 2026). A Node protects itself from too
+      much load whatever its clients do. Done: each request's cost is bounded, a page at most 1,024 records and a
+      copy's page at most 4,096 entries and records read (Sections 3.5 and 5.2). To be designed:
+      - **Priorities.** Each Node has a clear order of what it does first. A capture Node's capture, polling its
+        sources, comes before everything, and serving others after.
+      - **A limit of clients.** A Node talks to at most so many readers at once, and answers the rest "come back
+        later", with when.
+      - **Asking first.** A reader asks before it begins a large operation of many requests, such as a Full Copy, in
+        an opening exchange to which the Node may answer "come back later". The Node may also answer it to any request,
+        part way through a copy or the feed, but a reader asks politely before it starts. Answered "come back later",
+        the reader looks for another Node which holds the same data and goes there, and comes back only if there is
+        none.
+      - **After an outage of the whole network**, every Node starts at once, and little can be done but to do one
+        thing at a time, in the order of the priorities.
+      - Still to settle: how a Node counts the readers it is talking to while keeping no state about them (Section 2,
+        principle 2), for instance by counting requests in flight, or by an admission the reader carries in its token
+        which lapses on its own; and how long a copy may pause, told to come back later, before it outlasts the
+        Journal and expires.
 - [ ] **A Node holding several Domains**: a Node is named by its Principal's ID, and has a Principal in each Domain it
       holds a store for (perimeters.md Section 2.1); whether it keeps one Journal for each Domain, each named by that
       Domain's Principal, or one Journal named by one of them.
-- [ ] **The transport**: the HTTP shape of the feed, the Full Copy and repair between Nodes, and how a request is
-      authenticated as a Principal, which the Perimeter's API document is to fix with the Clients' requests.
+- [ ] **The transport**: the feed's and the Full Copy's HTTP shapes and signed requests are decided (Sections 3.5 and
+      5.2); repair's is to be fixed with the Clients' requests in the Perimeter's API document, as is whether Nodes
+      beyond a household's network use TLS, so that unencrypted SCs are not readable on the wire.
 
 ## Appendix A. Background
 

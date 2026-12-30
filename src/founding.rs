@@ -15,7 +15,7 @@
 //! record, the Compound ID of the two it is of. Each is in force from the time it is admitted, as every record is: a
 //! Founding has no start date (domains.md Section 2.4).
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, anyhow, bail, ensure};
 use bruce_graphql::bruce_id::{BaseId, BruceId};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -83,6 +83,42 @@ impl Founding {
             first,
             sub_block: REGISTRY_NODE_SUB_BLOCK.to_string(),
             sub_block_first,
+            founder_name: founder_name.to_string(),
+            device_name: device_name.to_string(),
+            cipher_suite: crate::record::SUITE_1,
+            now,
+        })
+    }
+}
+
+/// The length of a Node's sub-Block's Prefix in a Domain founded by [`Founding::private`], leaving four characters,
+/// about a million IDs, as the Test Block's examples do, of which the Node asks for another when half are spent.
+const PRIVATE_SUB_BLOCK_LENGTH: usize = 22;
+
+impl Founding {
+    /// The Founding of a Domain under a Private range of its own (bruce-id.md Section 6.2): `Z` and 40 random bits,
+    /// eight characters, as its Block, its founding Node's sub-Block the Block's second of its size, the first being
+    /// kept for the Domain's own IDs (domains.md Section 2.2), at the time given, following Suite 1.
+    pub fn private(name: &str, founder_name: &str, device_name: &str, now: Time) -> anyhow::Result<Founding> {
+        let mut random = [0u8; 8];
+        getrandom::getrandom(&mut random).map_err(|error| anyhow!("Unable to get randomness for a Block: {error}"))?;
+        let alphabet = crate::owned::CANONICAL;
+        let block: String = std::iter::once('Z')
+            .chain(random.iter().map(|byte| alphabet[usize::from(byte % 32)] as char))
+            .collect();
+        let sub_block = format!("{block:0<width$}1", width = PRIVATE_SUB_BLOCK_LENGTH - 1);
+        let base = |prefix: &str| -> anyhow::Result<BaseId> {
+            Range::from_prefix(prefix)?
+                .nth(0)?
+                .as_base()
+                .with_context(|| format!("{prefix} is not a Base ID's Prefix"))
+        };
+        Ok(Founding {
+            name: Some(name.to_string()),
+            first: base(&block)?,
+            sub_block_first: base(&sub_block)?,
+            block,
+            sub_block,
             founder_name: founder_name.to_string(),
             device_name: device_name.to_string(),
             cipher_suite: crate::record::SUITE_1,
@@ -189,6 +225,48 @@ impl FoundingIds {
             id_mark: nth(sub_block_first, RESERVATION - 1)?,
             index_mark: BruceId::new_allocated(sub_block_first, BaseId::from_u128(RESERVATION - 1)),
         })
+    }
+}
+
+impl FoundingIds {
+    /// The Objects a Founding writes, by Object ID, but for the Node's ID marks, which change as it issues IDs and
+    /// which no other Node needs: what a Node joining the Domain is first given, at their current Versions, as the
+    /// trust from which it checks the rest (domains.md Section 2.7).
+    pub fn objects(&self) -> anyhow::Result<Vec<BruceId>> {
+        let compound = |first: &BruceId, second: &BruceId| -> anyhow::Result<BruceId> {
+            match (first.as_base(), second.as_base()) {
+                (Some(first), Some(second)) => Ok(BruceId::new_compound(first, second)),
+                _ => bail!("{first} and {second} are not both Base IDs"),
+            }
+        };
+        let mut objects = vec![
+            self.domain,
+            self.owner,
+            self.root_sc,
+            self.public_sc,
+            self.owner_sc,
+            self.directory_sc,
+            self.nodes_sc,
+            self.exceptions_sc,
+            self.sub_blocks,
+            self.sub_block_proposals,
+            self.node,
+            self.node_key,
+            self.device,
+            self.founder_key,
+            self.founder_directory_info,
+            self.node_directory_info,
+            self.node_sc,
+            self.first_grant,
+            compound(&self.owner_sc, &self.owner)?,
+            compound(&self.root_sc, &self.owner)?,
+            compound(&self.node_sc, &self.node)?,
+            compound(&self.nodes_sc, &self.node)?,
+            compound(&self.root_sc, &self.node)?,
+            compound(&self.domain, &self.node)?,
+        ];
+        objects.extend(self.index_entries);
+        Ok(objects)
     }
 }
 
@@ -429,9 +507,10 @@ pub fn found(
     // Each Principal's own SC (domains.md Section 3.3), an ordinary one under the Root SC, in the clear, since the
     // Perimeter writes the Principal's Memberships' reverse entries there; it leaves its Exceptions to the Exceptions
     // SC.
-    let own_sc = |id: BruceId, what: &str| {
+    let own_sc = |id: BruceId, principal: BruceId, what: &str| {
         SecurityContext::builder()
             .with_id(id)
+            .with_principal(principal)
             .with_domain(ids.domain)
             .with_cipher_suite(founding.cipher_suite)
             .with_encrypted(false)
@@ -442,8 +521,8 @@ pub fn found(
             .build()
             .with_context(|| format!("Unable to make {what}'s own SC's record"))
     };
-    let owner_sc = own_sc(ids.owner_sc, "the founder")?;
-    let node_sc = own_sc(ids.node_sc, "the Node")?;
+    let owner_sc = own_sc(ids.owner_sc, ids.owner, "the founder")?;
+    let node_sc = own_sc(ids.node_sc, ids.node, "the Node")?;
     // A Principal's name is what is said of it in the Public SC's directory (domains.md Section 3.6): the founder's
     // own, and the founder's of the Node, which the founder runs.
     let named = |subject: BruceId, name: String, cited: Option<BruceId>| {
@@ -939,6 +1018,29 @@ mod tests {
     }
 
     #[test]
+    fn a_private_founding_takes_a_random_block_and_the_sub_block_after_its_first() {
+        let now = Time::parse("2026-12-30T10:00:00Z").unwrap();
+        let founding = Founding::private("Chat", "Alice", "Alice's laptop", now).unwrap();
+        assert_eq!(founding.block.len(), 9);
+        assert!(founding.block.starts_with('Z'));
+        assert_ne!(
+            founding.block,
+            Founding::private("Chat", "Alice", "Alice's laptop", now).unwrap().block,
+            "40 random bits"
+        );
+        let ids = FoundingIds::new(founding.first, founding.sub_block_first).unwrap();
+        assert_eq!(ids.domain.canonical()[1..], format!("{:0<26}", founding.block));
+        assert!(ids.node.canonical()[1..].starts_with(&founding.sub_block));
+        let founder = Ed25519Signer::generate(ids.founder_key).unwrap();
+        let node = Ed25519Signer::generate(ids.node_key).unwrap();
+        let founded = found(&founding, &ids, &founder, &node).unwrap();
+        let keys = crate::record::KeyMap::from_records(&founded.records);
+        for record in &founded.records {
+            check(record, &keys).unwrap();
+        }
+    }
+
+    #[test]
     fn a_founding_writes_every_record_notarised_and_each_checks() {
         let (founding, ids) = founding();
         assert_eq!(ids.owner, BruceId::from_literal("Z-J70-000-001"));
@@ -952,6 +1054,17 @@ mod tests {
             23 + INDEX_ENTRIES + 3,
             "the founder's, the IndexEntries, and the Node's grant and marks"
         );
+        // Every record but the Node's two ID marks is one of the Objects a joining Node is first given.
+        let objects = ids.objects().unwrap();
+        let written: Vec<BruceId> = founded
+            .records
+            .iter()
+            .filter_map(|record| record.value().object_id().copied())
+            .filter(|id| *id != ids.id_mark && *id != ids.index_mark)
+            .collect();
+        assert_eq!(written.len(), founded.records.len() - 2);
+        assert!(written.iter().all(|id| objects.contains(id)), "{written:?}");
+        assert_eq!(objects.len(), written.len());
         let keys = crate::record::KeyMap::from_records(&founded.records);
         assert_eq!(
             keys.0.len(),

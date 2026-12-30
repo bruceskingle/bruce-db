@@ -32,6 +32,9 @@ use crate::lines::{check, crc32, seal};
 use crate::record::{index_text, read, tie_break};
 use crate::records::{Descriptor, ExceptionKind, Item, Object, Record, SequenceType};
 
+mod feed;
+pub use feed::{Change, Cursor, Feed, HeldAside};
+
 /// The version of this layout, in `format.json`: 3, the first of the new design, after the earlier design's 1 and 2.
 pub const LAYOUT: u32 = 3;
 
@@ -143,10 +146,33 @@ struct Line {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Body {
-    Record(Item),
+    Record(StoredRecord),
     Entry(Entry),
     Gone(Gone),
     Commit(Commit),
+}
+
+/// A record, with the Versions of its Object it superseded.
+pub type Superseding = (Item, Vec<BruceId>);
+
+/// A record as a line holds it: the record, and the Versions of its Object it superseded which the store dropped, or
+/// which the store it came from had, as a Full Copy gives them (records.md Section 6.2). The list is the store's own:
+/// it is written beside the record's fields, not in them, and is not part of the record a reader is given, except by a
+/// Full Copy or the feed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StoredRecord {
+    #[serde(flatten)]
+    pub(crate) record: Item,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) supersedes: Vec<BruceId>,
+}
+
+impl StoredRecord {
+    /// The line's body for a record and the Versions it superseded.
+    fn body(record: Item, supersedes: Vec<BruceId>) -> Body {
+        Body::Record(StoredRecord { record, supersedes })
+    }
 }
 
 /// The commit of a batch (see [`FileStorage::put_batch`]): the Journal's number of its first line. A batch's lines are
@@ -163,7 +189,7 @@ impl Body {
     /// The hash key and sort key it is at.
     fn keys(&self) -> (&String, &String) {
         match self {
-            Body::Record(record) => (record.hash_key(), record.sort_key()),
+            Body::Record(stored) => (stored.record.hash_key(), stored.record.sort_key()),
             Body::Entry(entry) => (&entry.hash_key, &entry.sort_key),
             Body::Gone(gone) => (&gone.hash_key, &gone.sort_key),
             Body::Commit(_) => (&NO_KEY, &NO_KEY),
@@ -171,8 +197,12 @@ impl Body {
     }
 
     fn into_record(self) -> Option<Item> {
+        self.into_stored().map(|stored| stored.record)
+    }
+
+    fn into_stored(self) -> Option<StoredRecord> {
         match self {
-            Body::Record(record) => Some(record),
+            Body::Record(stored) => Some(stored),
             _ => None,
         }
     }
@@ -500,6 +530,13 @@ impl FileStorage {
     /// store has not (backends.md Section 4.5); records which contend for one place are settled by the standard
     /// tie-break, and the loser given back (see [`Stored`]).
     pub fn put(&self, record: &Item, from: Option<&str>) -> anyhow::Result<Stored> {
+        self.put_superseding(record, &[], from)
+    }
+
+    /// Stores a record as [`Self::put`] does, given with the IDs of the Versions of its Object which the store it came
+    /// from had dropped as superseded by it, as a Full Copy gives them (replication.md Section 5.2): a Version held at
+    /// its place which is among them is superseded by it, as if it were named as a Predecessor.
+    pub fn put_superseding(&self, record: &Item, supersedes: &[BruceId], from: Option<&str>) -> anyhow::Result<Stored> {
         ensure!(
             record.hash_key().split('/').count() == 3,
             "{} is not a hash key, <Domain>/<Kind>/<Sequence>",
@@ -512,7 +549,21 @@ impl FileStorage {
             "The record's ID is not its submission's"
         );
         let mut inner = self.lock()?;
-        self.put_locked(&mut inner, record, &submission, from)
+        self.put_locked(&mut inner, record, &submission, supersedes, from)
+    }
+
+    /// The Versions of its Object which the Version given superseded, kept beside it at its place: those the store
+    /// dropped for it, and those they had superseded.
+    pub fn superseded(&self, record: &Item) -> anyhow::Result<Vec<BruceId>> {
+        let inner = self.lock()?;
+        self.supersedes_locked(&inner, record)
+    }
+
+    fn supersedes_locked(&self, inner: &Inner, record: &Item) -> anyhow::Result<Vec<BruceId>> {
+        Ok(match self.body_locked(inner, record.hash_key(), record.sort_key())? {
+            Some(Body::Record(stored)) if stored.record.value().id() == record.value().id() => stored.supersedes,
+            _ => Vec::new(),
+        })
     }
 
     fn put_locked(
@@ -520,11 +571,12 @@ impl FileStorage {
         inner: &mut Inner,
         record: &Item,
         submission: &Record,
+        supersedes: &[BruceId],
         from: Option<&str>,
     ) -> anyhow::Result<Stored> {
         match submission {
             Record::Object(object) => {
-                let stored = self.put_version(inner, record, object, from)?;
+                let stored = self.put_version(inner, record, object, supersedes, from)?;
                 self.note_descriptor(inner, record, object, stored)
             }
             Record::Observation(_) => self.put_at_place(inner, record, ExceptionKind::ObservationRecords, from),
@@ -569,7 +621,7 @@ impl FileStorage {
         });
         let mut outcomes = Vec::with_capacity(records.len());
         for (position, (record, submission)) in records.iter().zip(&submissions).enumerate() {
-            let stored = match self.put_locked(&mut inner, record, submission, None) {
+            let stored = match self.put_locked(&mut inner, record, submission, &[], None) {
                 Ok(stored) => stored,
                 Err(error) => {
                     self.undo_batch(&mut inner)?;
@@ -665,7 +717,7 @@ impl FileStorage {
         from: Option<&str>,
     ) -> anyhow::Result<Stored> {
         let Some(held) = self.get_locked(inner, record.hash_key(), record.sort_key())? else {
-            self.append(inner, Body::Record(record.clone()), from)?;
+            self.append(inner, StoredRecord::body(record.clone(), Vec::new()), from)?;
             return Ok(Stored::New);
         };
         if let Some(same) = self.same_submission(inner, &held, record, from)? {
@@ -680,7 +732,7 @@ impl FileStorage {
         };
         let contest = contest(kind, record, held)?;
         if contest.given_won {
-            self.append(inner, Body::Record(record.clone()), from)?;
+            self.append(inner, StoredRecord::body(record.clone(), Vec::new()), from)?;
         }
         Ok(Stored::Contended(contest))
     }
@@ -701,7 +753,8 @@ impl FileStorage {
             return Ok(Some(self.merge(inner, held, record, from)?));
         }
         if tie_break(record, held)? == Ordering::Greater {
-            self.replace(inner, held, record, from)?;
+            let supersedes = self.supersedes_locked(inner, held)?;
+            self.replace(inner, held, record, supersedes, from)?;
             return Ok(Some(Stored::Resigned));
         }
         Ok(Some(Stored::Held))
@@ -719,9 +772,10 @@ impl FileStorage {
             return Ok(Stored::Held);
         }
         let metadata = held.metadata().to_builder().with_notarisations(notarisations).build()?;
+        let supersedes = self.supersedes_locked(inner, held)?;
         self.append(
             inner,
-            Body::Record(held.to_builder().with_metadata(metadata).build()?),
+            StoredRecord::body(held.to_builder().with_metadata(metadata).build()?, supersedes),
             from,
         )?;
         Ok(Stored::Merged)
@@ -729,12 +783,14 @@ impl FileStorage {
 
     /// Puts an Object's Version: the duplicate check is its Record Index entry, written with it. A Version at a place
     /// which holds another of the same Object, as an index's entry key does, supersedes it, is superseded by it, or
-    /// is one of several heads (records.md Section 6.2).
+    /// is one of several heads (records.md Section 6.2): it supersedes it if it names it as a Predecessor or is given
+    /// as having superseded it, and is superseded if the one held names it or superseded it.
     fn put_version(
         &self,
         inner: &mut Inner,
         record: &Item,
         object: &crate::records::Object,
+        supersedes: &[BruceId],
         from: Option<&str>,
     ) -> anyhow::Result<Stored> {
         let id = *record.value().id();
@@ -765,17 +821,18 @@ impl FileStorage {
             if let Some(reencrypts) = object.reencrypts()
                 && reencrypts.instant() == signed_at(&held)?.instant()
             {
-                self.replace(inner, &held, record, from)?;
+                let kept = self.supersedes_locked(inner, &held)?;
+                self.replace(inner, &held, record, kept, from)?;
                 return Ok(Stored::Reencrypted { replaced: held });
             }
             let contest = contest(ExceptionKind::DuplicateId, record, held)?;
             if contest.given_won {
-                self.replace(inner, &contest.loser, record, from)?;
+                self.replace(inner, &contest.loser, record, supersedes.to_vec(), from)?;
             }
             return Ok(Stored::Contended(contest));
         }
         let Some(other) = at_place else {
-            self.append(inner, Body::Record(record.clone()), from)?;
+            self.append(inner, StoredRecord::body(record.clone(), supersedes.to_vec()), from)?;
             self.append(inner, Body::Entry(self.entry_for(record)?), from)?;
             return Ok(Stored::New);
         };
@@ -786,11 +843,19 @@ impl FileStorage {
                 record.sort_key()
             );
         };
-        if object.predecessors().contains(other.value().id()) {
-            self.replace(inner, &other, record, from)?;
+        let other_id = other.value().id();
+        let other_supersedes = self.supersedes_locked(inner, &other)?;
+        if object.predecessors().contains(other_id) || supersedes.contains(other_id) {
+            let mut all = supersedes.to_vec();
+            for dropped in other_supersedes.iter().chain(std::iter::once(other_id)) {
+                if !all.contains(dropped) {
+                    all.push(*dropped);
+                }
+            }
+            self.replace(inner, &other, record, all, from)?;
             return Ok(Stored::Superseded { dropped: other });
         }
-        if other_object.predecessors().contains(&id) {
+        if other_object.predecessors().contains(&id) || other_supersedes.contains(&id) {
             return Ok(Stored::Stale);
         }
         ensure!(
@@ -802,20 +867,27 @@ impl FileStorage {
         );
         let contest = contest(ExceptionKind::Heads, record, other)?;
         if contest.given_won {
-            self.replace(inner, &contest.loser, record, from)?;
+            self.replace(inner, &contest.loser, record, supersedes.to_vec(), from)?;
         }
         Ok(Stored::Contended(contest))
     }
 
     /// Stores an Object's Version, or an Observation's or an Exception's record, in place of the one held, moving its
-    /// Record Index entry to it: the one held is gone from its place, and from the Record Index, unless the new one
-    /// takes them over.
-    fn replace(&self, inner: &mut Inner, held: &Item, record: &Item, from: Option<&str>) -> anyhow::Result<()> {
+    /// Record Index entry to it, with the Versions it supersedes: the one held is gone from its place, and from the
+    /// Record Index, unless the new one takes them over.
+    fn replace(
+        &self,
+        inner: &mut Inner,
+        held: &Item,
+        record: &Item,
+        supersedes: Vec<BruceId>,
+        from: Option<&str>,
+    ) -> anyhow::Result<()> {
         let indexed = matches!(read::<Record>(record.value().submission())?, Record::Object(_));
         if (held.hash_key(), held.sort_key()) != (record.hash_key(), record.sort_key()) {
             self.append(inner, gone(held.hash_key(), held.sort_key()), from)?;
         }
-        self.append(inner, Body::Record(record.clone()), from)?;
+        self.append(inner, StoredRecord::body(record.clone(), supersedes), from)?;
         if indexed {
             let held_entry = self.entry_for(held)?;
             let entry = self.entry_for(record)?;
@@ -1050,6 +1122,26 @@ impl FileStorage {
         let inner = self.lock()?;
         let (page, next) = self.page_locked(&inner, hash_key, range, after, limit)?;
         Ok((page.into_values().filter_map(Body::into_record).collect(), next))
+    }
+
+    /// A page of a hash key's records as [`Self::query_page`] gives it, each with the Versions it superseded, kept
+    /// beside it (see [`Self::superseded`]), which a Full Copy serves with it.
+    pub fn query_page_superseding(
+        &self,
+        hash_key: &str,
+        range: Range<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<(Vec<Superseding>, Option<String>)> {
+        let inner = self.lock()?;
+        let (page, next) = self.page_locked(&inner, hash_key, range, after, limit)?;
+        Ok((
+            page.into_values()
+                .filter_map(Body::into_stored)
+                .map(|stored| (stored.record, stored.supersedes))
+                .collect(),
+            next,
+        ))
     }
 
     /// A page of what is at a hash key, after the cursor given, and the cursor for the next page if it was full.
@@ -1985,6 +2077,77 @@ mod tests {
 
     /// The cases which broke the split by an ID's characters (backends.md Appendix A.1) spread evenly: every
     /// directory used, and none holding much more than the average of about ten.
+    /// A later Version of the held record's Object, with the ID and Predecessors given, unsigned, as the store does
+    /// not check signatures.
+    fn version_of(held: &Item, id: BruceId, predecessors: Vec<BruceId>) -> Item {
+        let Record::Object(object) = read::<Record>(held.value().submission()).unwrap() else {
+            panic!("an Object's Version")
+        };
+        let later = object
+            .into_builder()
+            .with_id(id)
+            .with_predecessors(predecessors)
+            .build()
+            .unwrap();
+        let mut value = held.value().clone().into_builder();
+        value.set_id(id);
+        value.set_submission(crate::record::compose(&Record::Object(later)).unwrap());
+        held.clone()
+            .into_builder()
+            .with_value(value.build().unwrap())
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_version_keeps_what_it_superseded_so_a_store_which_never_saw_the_versions_between_settles_it() {
+        let (ids, records) = founded();
+        let open = |name: &str| {
+            let root = TestDir::new(name);
+            let (_, clock) = test_clock("2026-12-11T10:00:00Z");
+            let storage = FileStorage::open_with_clock(root.path(), &ids.domain, clock).unwrap();
+            (root, storage)
+        };
+        let v1 = records[0].clone();
+        let (v2_id, v3_id) = (
+            BruceId::from_literal("Z-J70-010-0Z0"),
+            BruceId::from_literal("Z-J70-010-0Z1"),
+        );
+        let v2 = version_of(&v1, v2_id, vec![*v1.value().id()]);
+        let v3 = version_of(&v1, v3_id, vec![v2_id]);
+
+        // A store which saw every Version drops each for the next, and keeps their IDs with the last.
+        let (_a, a) = open("superseded-a");
+        a.put(&v1, None).unwrap();
+        assert!(matches!(a.put(&v2, None).unwrap(), Stored::Superseded { .. }));
+        assert!(matches!(a.put(&v3, None).unwrap(), Stored::Superseded { .. }));
+        assert_eq!(a.superseded(&v3).unwrap(), vec![*v1.value().id(), v2_id]);
+        // The first, sent again, is stale, though the last does not name it.
+        assert_eq!(a.put(&v1, None).unwrap(), Stored::Stale);
+
+        // A store which holds only the first, given the last with what it superseded, as a Full Copy gives it.
+        let (_b, b) = open("superseded-b");
+        b.put(&v1, None).unwrap();
+        let supersedes = a.superseded(&v3).unwrap();
+        assert!(matches!(
+            b.put_superseding(&v3, &supersedes, Some("peer")).unwrap(),
+            Stored::Superseded { .. }
+        ));
+        assert_eq!(b.superseded(&v3).unwrap(), supersedes, "kept, to serve on");
+        assert_eq!(b.put(&v2, None).unwrap(), Stored::Stale);
+
+        // Without it, the two are heads.
+        let (_c, c) = open("superseded-c");
+        c.put(&v1, None).unwrap();
+        assert!(matches!(
+            c.put(&v3, Some("peer")).unwrap(),
+            Stored::Contended(Contest {
+                kind: ExceptionKind::Heads,
+                ..
+            })
+        ));
+    }
+
     #[test]
     fn hash_keys_of_every_shape_spread_evenly() {
         use crate::index::Index;
@@ -2492,5 +2655,208 @@ mod tests {
         let (path, _) = storage.blob_paths(&storage.lock().unwrap(), &id);
         fs::write(&path, b"a passport's photograph pagf").unwrap();
         assert!(storage.get_blob(&id).is_err());
+    }
+
+    /// A store opened at the time given, in a directory of its own, with the clock that sets its time.
+    fn feed_store(name: &str, start: &str) -> (TestDir, FoundingIds, Vec<Item>, Arc<AtomicI64>, FileStorage) {
+        let root = TestDir::new(name);
+        let (ids, records) = founded();
+        let (seconds, clock) = test_clock(start);
+        let storage = FileStorage::open_with_clock(root.path(), &ids.domain, clock).unwrap();
+        (root, ids, records, seconds, storage)
+    }
+
+    /// A page's changes and where the reader's Cursor goes, failing if the answer is not a page.
+    fn page(feed: Feed) -> (Vec<Change>, u64, bool) {
+        let Feed::Page {
+            changes, last, more, ..
+        } = feed
+        else {
+            panic!("not a page: {feed:?}")
+        };
+        (changes, last, more)
+    }
+
+    /// Every change after the number given, read a page of `limit` at a time, and the last number.
+    fn read_all(storage: &FileStorage, after: u64, limit: usize) -> (Vec<Change>, u64) {
+        let generation = storage.generation().unwrap();
+        let (mut all, mut cursor) = (Vec::new(), after);
+        loop {
+            let (changes, last, more) = page(storage.changes(generation, cursor, limit).unwrap());
+            all.extend(changes);
+            cursor = last;
+            if !more {
+                return (all, cursor);
+            }
+        }
+    }
+
+    #[test]
+    fn the_feed_serves_the_journal_in_order_a_page_at_a_time() {
+        let (_root, _, records, _, storage) = feed_store("feed-order", "2026-12-11T10:00:00Z");
+        for record in &records[0..5] {
+            storage.put(record, None).unwrap();
+        }
+        storage.put(&records[5], Some("Z-J70-010-200")).unwrap();
+        let generation = storage.generation().unwrap();
+
+        let (changes, last, more) = page(storage.changes(generation, 0, 100).unwrap());
+        let served: Vec<&Item> = changes.iter().map(|change| &change.record).collect();
+        assert_eq!(
+            served,
+            records[0..6].iter().collect::<Vec<_>>(),
+            "every record, in order"
+        );
+        assert!(!more);
+        assert_eq!(
+            last,
+            storage.lock().unwrap().state.next - 1,
+            "past the Record Index's lines too"
+        );
+        assert_eq!(
+            changes[5].from.as_deref(),
+            Some("Z-J70-010-200"),
+            "with the peer it came from"
+        );
+        assert!(changes.windows(2).all(|pair| pair[0].n < pair[1].n));
+
+        // Read two at a time, the same records, none twice.
+        let (paged, paged_last) = read_all(&storage, 0, 2);
+        assert_eq!(paged, changes);
+        assert_eq!(paged_last, last);
+
+        // Nothing after the last, and from part way, only what follows.
+        assert_eq!(
+            page(storage.changes(generation, last, 100).unwrap()),
+            (Vec::new(), last, false)
+        );
+        let (rest, _, _) = page(storage.changes(generation, changes[2].n, 100).unwrap());
+        assert_eq!(rest, changes[3..]);
+
+        // A Cursor of another generation is served from the start.
+        let (again, _, _) = page(storage.changes(generation + 1, last, 100).unwrap());
+        assert_eq!(again, changes);
+    }
+
+    #[test]
+    fn the_feed_serves_a_batch_whole_and_never_one_a_crash_cut_short() {
+        let (root, ids, records, _, storage) = feed_store("feed-batch", "2026-12-11T10:00:00Z");
+        storage.put(&records[0], None).unwrap();
+        let generation = storage.generation().unwrap();
+        let (_, cursor, _) = page(storage.changes(generation, 0, 100).unwrap());
+        storage.put_batch(&records[1..4]).unwrap().unwrap();
+        let (changes, _, _) = page(storage.changes(generation, cursor, 1).unwrap());
+        assert_eq!(changes.len(), 3, "a page's limit never cuts a batch");
+
+        // A batch whose commit was never written is passed over, and what follows it is served.
+        let journal = storage.dir.join(JOURNAL).join("2026-12-11T10.jsonl");
+        storage.put_batch(&records[4..5]).unwrap().unwrap();
+        drop(storage);
+        let text = fs::read_to_string(&journal).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        fs::write(&journal, lines[..lines.len() - 1].join("\n") + "\n").unwrap();
+        let (_, clock) = test_clock("2026-12-11T10:05:00Z");
+        let storage = FileStorage::open_with_clock(root.path(), &ids.domain, clock).unwrap();
+        storage.put(&records[5], None).unwrap();
+        let (changes, last, _) = page(storage.changes(generation, cursor, 100).unwrap());
+        let served: Vec<&Item> = changes.iter().map(|change| &change.record).collect();
+        assert_eq!(
+            served,
+            vec![&records[1], &records[2], &records[3], &records[5]],
+            "not the batch cut short"
+        );
+        assert_eq!(last, storage.lock().unwrap().state.next - 1);
+    }
+
+    #[test]
+    fn the_feed_serves_compacted_hours_kept_and_says_when_a_cursor_is_too_far_behind() {
+        let (_root, _, records, seconds, storage) = feed_store("feed-kept", "2026-12-11T10:00:00Z");
+        for record in &records[0..3] {
+            storage.put(record, None).unwrap();
+        }
+        seconds.store(
+            Time::parse("2026-12-11T11:05:00Z").unwrap().instant().unix_timestamp(),
+            Ordering::Relaxed,
+        );
+        assert!(storage.compact().unwrap(), "the hour 10 is compacted and kept");
+        storage.put(&records[3], None).unwrap();
+        let (changes, last) = read_all(&storage, 0, 100);
+        assert_eq!(changes.len(), 4, "from the hour kept and the hour not yet compacted");
+
+        // Once the kept hours are deleted, a Cursor before them is too far behind, and one at the end is not.
+        seconds.store(
+            Time::parse("2026-12-15T11:05:00Z").unwrap().instant().unix_timestamp(),
+            Ordering::Relaxed,
+        );
+        while storage.compact().unwrap() {}
+        let generation = storage.generation().unwrap();
+        assert_eq!(
+            storage.changes(generation, 0, 100).unwrap(),
+            Feed::TooFarBehind {
+                generation,
+                oldest: last + 1
+            }
+        );
+        assert_eq!(
+            page(storage.changes(generation, last, 100).unwrap()),
+            (Vec::new(), last, false)
+        );
+    }
+
+    #[test]
+    fn a_damaged_line_in_the_journal_is_a_gap_which_a_cursor_cannot_pass() {
+        let (root, ids, records, _, storage) = feed_store("feed-damaged", "2026-12-11T10:00:00Z");
+        for record in &records[0..3] {
+            storage.put(record, None).unwrap();
+        }
+        let generation = storage.generation().unwrap();
+        drop(storage);
+        // The second record's line, the third of the Journal, after the first record's and its Record Index entry.
+        let journal = root
+            .path()
+            .join(ids.domain.canonical())
+            .join(JOURNAL)
+            .join("2026-12-11T10.jsonl");
+        let text = fs::read_to_string(&journal).unwrap();
+        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        lines[2] = lines[2].replacen("\"n\":3", "\"n\":9", 1);
+        fs::write(&journal, lines.join("\n") + "\n").unwrap();
+        let (_, clock) = test_clock("2026-12-11T10:05:00Z");
+        let storage = FileStorage::open_with_clock(root.path(), &ids.domain, clock).unwrap();
+
+        let (changes, last, more) = page(storage.changes(generation, 0, 100).unwrap());
+        assert_eq!(changes.len(), 1, "what is before the gap is served");
+        assert!(more);
+        assert!(matches!(
+            storage.changes(generation, last, 100).unwrap(),
+            Feed::TooFarBehind { .. }
+        ));
+    }
+
+    #[test]
+    fn cursors_and_records_held_aside_are_kept_across_a_restart() {
+        let (root, ids, records, _, storage) = feed_store("feed-cursors", "2026-12-11T10:00:00Z");
+        let peer = BruceId::from_literal("Z-J70-010-200");
+        assert_eq!(storage.cursor(&peer).unwrap(), None);
+        let cursor = Cursor {
+            node: peer,
+            generation: 1,
+            number: 42,
+        };
+        storage.set_cursor(cursor).unwrap();
+        let now = Time::parse("2026-12-11T10:00:00Z").unwrap();
+        storage
+            .hold_aside(&records[0], &[], &peer, "its Key has not arrived", now)
+            .unwrap();
+        storage.hold_aside(&records[0], &[], &peer, "still not", now).unwrap();
+        drop(storage);
+        let (_, clock) = test_clock("2026-12-11T10:05:00Z");
+        let storage = FileStorage::open_with_clock(root.path(), &ids.domain, clock).unwrap();
+        assert_eq!(storage.cursor(&peer).unwrap(), Some(cursor));
+        let held = storage.held_aside().unwrap();
+        assert_eq!(held.len(), 1, "held once");
+        assert_eq!(held[0].reason, "still not");
+        storage.set_held_aside(&[]).unwrap();
+        assert!(storage.held_aside().unwrap().is_empty());
     }
 }

@@ -90,7 +90,9 @@ Running out is rare but real, so the lifecycle of a Block is complete, and every
 - **A Node that needs more** asks when half of what its sub-Blocks hold is spent, and issues from the new one only once
   the old are used up, so that the grant has the other half's time to reach every Node. A Node which is the sequencer
   grants itself the next free sub-Block, as long as its first; any other writes a sub-Block request, a Proposal to the
-  Domain's sub-Blocks (records.md Section 7), which the sequencer answers with a grant citing it. The decider is
+  Domain's sub-Blocks (records.md Section 7), which the sequencer answers with a grant citing it. A request is the
+  Node's own, for itself, or an Owner's, an Admin of the Root SC, for a Node being added (Section 2.7); the sequencer
+  grants only to a Node which holds Write in the Nodes SC, so that a request left by a Node removed is never granted. The decider is
   bruce-db's own code on the sequencer, so nobody is asked; an enterprise MAY put a person in its place. The sequencer
   must be running for a sub-Block to be granted (Section 8). Each Node does this in its upkeep, which its host runs on a
   timer: the sequencer answers the requests waiting, and a Node asks only while it has no request of its own waiting. A
@@ -186,6 +188,88 @@ top-level SC shares its Domain's Owners, Bindings, Trusted Nodes and Replicas, a
 Owners. A separate Domain has its own of each and nobody above it, and shares only by Peering and Foreign Membership. A
 group might use both: a Domain for each legal entity, and SCs for its divisions, with Chinese Walls between them.
 
+### 2.7. Joining a Node
+
+A machine becomes a Node of a Domain when an Owner adds it, from the Owner's own application, never by the machine
+asking (decided with Bruce, 30 Dec 2026). The Owner sees the machines on the local network which are waiting to join a
+Domain, so that two bruce-db systems on one network, two households' say, never meet: each machine joins the Domain of
+whoever picks it, and the code below confirms it is the one meant. A machine somewhere else, a server in the cloud, is
+added the same way from its address. To the Owner it is one operation in a modal dialog, which ends only when
+everything the Owner's approval must do is done, leaving only time for the new Node to catch up:
+
+1. **The machine waits.** A machine with no Domain, a capture device just flashed or a second computer running the
+   application, makes its system Principal's Keys in its own Key Store, as a Device does (protection.md Section 4.5),
+   advertises itself by mDNS as a bruce-db Node waiting to join (below), and shows a short code, a hash of its public keys and a fresh nonce, on its screen, or in its log or command line
+   if it has none, and as a QR code where it can. The code is not secret: it identifies the machine, as a Device's
+   does.
+2. **The Owner picks it** from those waiting, or gives its address, and checks the code it shows against the
+   machine's, by eye by default or by scanning the QR code, and chooses what the machine is to be: a full Node of the
+   Domain, a Trusted Node and Replica as every Smart Home machine is now, which is the default; a capture device; or a
+   reader of some SCs only. Who may approve depends on that: an Owner, or an Admin of the Root SC, for a full Node; an
+   Admin of each SC for a reader of it.
+3. **The Owner's application writes the Node** and a Trusted Node admits it, signed by the Owner's Device Keys, since adding a Node is the Owner's act: the Node's
+   system Principal, its Keys, its own SC naming it (Section 3.3), its record in the Domain's Nodes index, its
+   Memberships, of the Nodes SC and of what was chosen, and a sub-Block request for it (Section 2.2), which goes in the
+   joining records because giving the Node room to write is part of the Owner's approval, and because the Node, holding no IDs
+   yet, could write it only by asking a Trusted Node for one (decided with Bruce, 30 Dec 2026). Once running, a Node
+   asks for more itself, as any does. The Node is named by the Owner's statement of its name in the Public SC's
+   directory, as the founding Node is, and its record in the Domain's Nodes gives the address it was reached at. The
+   records are admitted one at a time, since the Perimeter admits one submission at a time; one which is refused part
+   way leaves what was admitted, which the Owner's application removes as cancelling does, so that the Owner never
+   sees a Node half added. The Owner's Device wraps for the Node the keys of the encrypted SCs it may read (protection.md Section 4), never another Node.
+4. **The machine is told its Domain**: the Domain's ID, the addresses of its Trusted Nodes, a hash of the Founding's
+   records and its Principal's ID. The Owner confirms on the machine too, as Bluetooth pairing does: a tap on its touch
+   screen, a press of a button on a board without one, or `y` at a server's command line (decided with Bruce, 30 Dec
+   2026). The machine accepts only the request so confirmed, on the connection whose keys gave the code the Owner
+   checked, so that a neighbour, or anyone else on the network, cannot claim a machine waiting to join, and a request
+   changed on the way fails the check of the Founding against its hash rather than sending the machine elsewhere. It
+   fetches the Founding from a Trusted Node and checks it against the hash, which is its root of trust, from which it
+   checks the rest, beginning with its own records. What it is given is the Founding's Objects at their current
+   Versions, but for the founding Node's ID marks, which change as it issues IDs and which no other Node needs; the
+   hash is SHA-256 of their submissions, each framed by its length, in the order of their IDs, so that the Owner's
+   Node and the machine work it out alike, and the Notarisations on them are checked by their signatures. The
+   machine then writes its own first ID mark, of the Indexes it allocates, so that its store opens as any Node's does.
+5. **The sequencer grants the sub-Block** (Section 2.2), and the machine sees the grant, after which it may write.
+6. **The dialog closes** once the machine has begun its Full Copy (replication.md Section 5): it is a Node of the
+   Domain and the rest is catching up, which the application shows with the Domain's other Nodes, its progress and
+   then how far behind it is.
+
+The dialog shows each step as it happens and, while it waits, what it waits for, the machine, a Trusted Node or the
+sequencer, by name, since the sub-Block is granted only while the sequencer is running. It has a **Cancel** button
+throughout. Before the batch of step 3 is admitted, cancelling writes nothing, and the machine forgets the attempt and
+waits again. After it, the records cannot be taken back, so cancelling removes the Node as any Node is removed: a new
+Version of its record withdrawing its sub-Block, granted or not, and the end of its Memberships, after which the
+Perimeter admits nothing it signs (perimeters.md Section 4.1). The Owner is warned before it is done, not told
+after: the dialog says that part of the work is complete, lists what was done, and says that cancelling now deletes it,
+with a choice to go on deleting or to carry on joining; while it deletes it shows each step, as joining did. The Node
+stays in the Domain's history as one which never served. A machine which cannot be reached to be told is shut out all
+the same.
+
+A Node advertises itself by DNS-SD over mDNS as the service `_bruce-db._tcp`, whatever machine it is on, a device's
+board or a computer, beside any service its platform advertises, such as Smart Home's boards' `_bruce-device._tcp`, at
+the port its HTTP server serves bruce-db on (replication.md Section 3.5). Its TXT record says `state=waiting` while it
+waits to join, with the name it would be known by, and `state=joined` with `domain=<Domain ID>` once it has, so that an
+application lists the machines waiting to join, and those of its own Domain, as they appear. Nothing in it is trusted:
+the code the Owner checks is worked out from the public keys the application is given over the connection, never from
+the TXT record. A Node MAY advertise the same facts under `_http._tcp` too, as Smart Home's boards do, which is cheap
+and helps only where routers between networks pass the common types alone; the household's router has passed all mDNS
+between its networks since December 2026, so nothing depends on it.
+
+The requests are HTTP, as replication's are (replication.md Section 3.5). The waiting machine answers, unsigned, since
+it has no Domain yet, `GET /bruce-db/v1/join` with its name, public key and nonce, from which the code is made;
+`/join/offer?offer=<Base64 of the offer's JSON>`, the Domain it is told, which it takes only while waiting and only
+with its own code; `/join/progress`, where it has got to, which the dialog polls: confirming, refused, being given its
+first records, copying with or without its sub-Block, or failed; and `/join/forget`, after a cancellation or a
+refusal, after which it waits again. A Trusted Node answers the new Node's `GET /bruce-db/v1/<Domain ID>/joining`,
+signed by the Key the Owner's application admitted for it, with the Founding's records and its own. A machine joins
+as a full Node or as a reader of the SCs chosen; a capture device joins as a full Node until what sets it apart is
+decided. bruce-db gives both sides, `bruce_db::joining`, and the `mdns` feature advertises and browses on a computer;
+its `chat` example, a chat in the terminal between machines on one network, is the first application to use them.
+
+A machine whose store is wiped, by reflashing with its storage erased or by restoring a backup, comes back as a new
+Node and is added again: a lost Node is replaced, never restored (Section 2.2). The application says so where it
+matters, when a machine the Domain knew asks to join again, rather than leaving the Owner to wonder why.
+
 ## 3. Principals
 
 ### 3.1. What a Principal is
@@ -241,7 +325,10 @@ where a Peering adds it, protects the hop and replaces no signature.
 
 Every Principal has an SC of its own, an ordinary SC with an ID of its own, made with the Principal and named in its
 record, holding the Principal's Memberships as the reverse of the SCs' Memberships, and whatever the Principal keeps for
-itself. The Principal holds Admin, Read and Write in it by an ordinary Membership, written when the SC is made, so that
+itself. The SC's record names the Principal too, fixed when it is made, and the Perimeter admits it only if the
+Principal's record names the SC, so that what is kept there for the Principal, its reverse entries and a Node's ID
+marks, is found from the SC, as a Full Copy finds it (replication.md Section 5.2). The Principal holds Admin, Read and
+Write in it by an ordinary Membership, written when the SC is made, so that
 the SCs it makes under it are its own (Section 4.1); an authority's governors hold Admin there (Section 3.1), and a Node
 keeps in its own the high-water mark of the IDs it issues (backends.md Section 4). Being ordinary, it is configured as
 any SC is: it MAY be encrypted, though the Memberships' reverse entries, which the Perimeter writes, are System Entities
@@ -819,6 +906,10 @@ For checking against the master, this document departs from foundations.md as fo
       fork left behind is reported as a Domain Exception rather than prevented. Both need the Domain to know which of
       its Nodes are up and running, which it does not yet: the systems management capability, with which a more scalable
       scheme, such as more than one sequencer, can be designed.
+- [ ] **Joining a Node** (Section 2.7), built 30 Dec 2026: whether the Perimeter should admit the joining records as
+      one batch, whole or not at all, as first designed, rather than one at a time with a removal if one is refused;
+      what sets a capture device apart from a full Node; and, when the Owner's Node is not the sequencer and the
+      sequencer has already granted the sub-Block, withdrawing it on a cancellation, which only the sequencer can.
 - [ ] **Delegation's end**: on revocation or on the end of the Subject's Membership, as stated, or also on the roll of
       the Subject's Key which signed it.
 - [ ] **Threshold's signatures**: a Version has one Author's signature (records.md); how a record carries the further

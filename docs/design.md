@@ -521,7 +521,7 @@ until they are one.
   neither can be swapped; for a delegated request, the subject is its ID alone, `subject=<principal ID>`, unsigned,
   and the node finds the delegation from the two IDs; and for a system principal acting for itself, the shorter
   `Bruce-Signed <principal ID>/<key ID> <time>:<signature>`, of the same bytes with itself as both, is the same thing.
-- **The node checks** that the time is within its margin, 5 minutes, of its own clock; each signature against its
+- **The node checks** that the time is within its margin, 60 seconds, of its own clock; each signature against its
   principal's record, by the key valid now; then the subject's role in the SC the request is for, or, if delegated,
   the delegation and the lower of the two roles. It answers a request it cannot tell the signer of, e.g. an unknown
   principal or a wrong signature, 401, and one signed as it should be by someone whose role does not allow it 403, so

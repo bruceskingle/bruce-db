@@ -161,8 +161,19 @@ impl PassphraseKeyStore {
 
     /// Generates a Suite 1 signing key for the Key with this ID and saves the store; the store must be unlocked.
     pub fn generate(&mut self, key: BruceId, principal: BruceId, device: Option<BruceId>) -> anyhow::Result<KeyInfo> {
-        let mut seed = Zeroizing::new([0u8; 32]);
-        getrandom::getrandom(seed.as_mut_slice()).map_err(|error| anyhow!("Unable to get randomness: {error}"))?;
+        self.add(key, principal, device, new_seed()?)
+    }
+
+    /// Keeps a Suite 1 signing key made on this machine before its Key had an ID, under the ID it was then given, and
+    /// saves the store; the store must be unlocked. A machine waiting to join a Domain makes its key first, to show
+    /// its code, and is given the Key's ID by the Owner who adds it (domains.md Section 2.7).
+    pub fn add(
+        &mut self,
+        key: BruceId,
+        principal: BruceId,
+        device: Option<BruceId>,
+        seed: Zeroizing<[u8; 32]>,
+    ) -> anyhow::Result<KeyInfo> {
         let entries = self.entries_mut()?;
         ensure!(
             entries.iter().all(|entry| entry.key != key),
@@ -271,6 +282,13 @@ impl PassphraseKeyStore {
         .context("Unable to write the Key Store")?;
         write_atomically(&self.path, &bytes)
     }
+}
+
+/// A new Suite 1 seed, from the operating system's randomness.
+pub fn new_seed() -> anyhow::Result<Zeroizing<[u8; 32]>> {
+    let mut seed = Zeroizing::new([0u8; 32]);
+    getrandom::getrandom(seed.as_mut_slice()).map_err(|error| anyhow!("Unable to get randomness: {error}"))?;
+    Ok(seed)
 }
 
 /// A signer for one Key of a [`PassphraseKeyStore`]: the seed stays in the store.

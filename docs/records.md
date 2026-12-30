@@ -529,6 +529,12 @@ application's merge, an Admin's choice, or the next re-fetch of a thing fetched 
 a Version it holds names as a Predecessor; it MUST NOT drop a head, since a later Version which names only one head
 would then leave Nodes disagreeing on which is current.
 
+A Node which drops a Version keeps its ID with the Version which superseded it, and those it had superseded, as the
+store's own, beside the record and not in it, never signed, and given only with the record in the feed and a Full Copy
+(replication.md Sections 3.2 and 5.2), as the word of the Trusted Node which sends it. A store which
+holds an earlier Version, and never saw the Versions between, then settles a later one as superseding it, not as a
+second head, and an earlier Version sent again is stale, not a fork.
+
 Averaging is no resolution the store makes: it makes a new value, which belongs in an application's own Sequence of
 derived records.
 

@@ -14,11 +14,23 @@ exclude = [".github", "AGENTS.md", "docs/Release.md", "browser"]
 [features]
 # The command line, bruce-db, which founds trial stores and lists and checks them; off for a device's firmware.
 cli = ["dep:clap", "dep:rpassword"]
+# A Node's feed over HTTP on a computer, served with tiny_http and fetched with ureq; a device's firmware serves and
+# fetches it with its own HTTP server and client, through bruce_db::transport, and leaves this off.
+http = ["dep:tiny_http", "dep:ureq"]
+# Advertising a Node, and finding Nodes and machines waiting to join, on the local network by mDNS, on a computer, with
+# mdns-sd (domains.md Section 2.7); a device's firmware advertises with its platform's own responder.
+mdns = ["dep:mdns-sd"]
 
 [[bin]]
 name = "bruce-db"
 path = "src/bin/bruce-db.rs"
 required-features = ["cli"]
+
+# A chat in the terminal between machines on one network, each a Node of one Domain: a test of joining and Replication
+# with a real application.
+[[example]]
+name = "chat"
+required-features = ["cli", "http", "mdns"]
 
 [dependencies]
 anyhow = "1"
@@ -44,6 +56,12 @@ aes-gcm = "0.10"
 coset = "0.3"
 ciborium = "0.2"
 zeroize = "1"
+# The http feature's server and client, plain HTTP only: requests are signed, and Nodes talk on a local network.
+tiny_http = { version = "0.12", optional = true }
+ureq = { version = "3", default-features = false, optional = true }
+# The mdns feature's DNS-SD: Apache-2.0 OR MIT, pulling in only MIT or Apache-2.0 crates, and if-addrs, MIT OR
+# BSD-3-Clause, taken under MIT.
+mdns-sd = { version = "0.23", optional = true }
 
 [build-dependencies]
 bruce-graphql-builder = "0.8.0"

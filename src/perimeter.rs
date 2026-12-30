@@ -26,7 +26,7 @@ use crate::directory;
 use crate::exceptions::{self, Content};
 use crate::index::Index;
 use crate::owned;
-use crate::record::{Allocator, Keys, NodeSigner, Notary, SortKey, hash_key, read, submit};
+use crate::record::{Allocator, Keys, NodeSigner, Notary, SortKey, check, hash_key, read, submit};
 use crate::records::{
     Delegation, Descriptor, Domain, ExceptionKind, ExceptionReport, IndexEntry, Item, Key, MemberKind, Membership,
     MembershipStatus, Object, Permission, Principal, Record, SecurityContext, SequenceType, SubBlockGrant,
@@ -69,6 +69,19 @@ pub enum Answer {
         reason: String,
         reported: Vec<Item>,
     },
+}
+
+/// What a Node did with a record received from a peer ([`Perimeter::receive`]).
+// Each record received gives one, so a variant holding a record costs nothing worth a box.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone)]
+pub enum Receipt {
+    /// Verified and put: what the store did, and any Exceptions reported.
+    Stored { stored: Stored, reported: Vec<Item> },
+    /// Not verifiable yet, for the reason given: to be held aside, and tried again.
+    Unverified(String),
+    /// Signed with Keys this Node holds, and does not verify against them: reported, and not stored.
+    Invalid { reason: String, reported: Item },
 }
 
 /// A refusal on its way to an [`Answer::Rejected`].
@@ -129,6 +142,11 @@ impl<'a> Perimeter<'a> {
     /// The Node whose Perimeter this is.
     pub fn node(&self) -> &BruceId {
         &self.node
+    }
+
+    /// The Keys this Node holds, each at its current Version, by which it checks signatures.
+    pub fn keys(&self) -> impl Keys + '_ {
+        StoreKeys(self)
     }
 
     /// The Domain's Directory SC, which holds the Domain-wide indexes (domains.md Section 6).
@@ -389,17 +407,26 @@ impl<'a> Perimeter<'a> {
             }
         };
 
+        if stored == Stored::UnderObservationSequence {
+            return Ok(rejected(
+                Check::Form,
+                format!(
+                    "{} is under an Observation Sequence's ID, which names only Observations",
+                    item.value().id()
+                ),
+                reported,
+            ));
+        }
+        reported.extend(self.report_stored(&record, &stored, now)?);
+        Ok(Answer::Accepted { record: item, reported })
+    }
+
+    /// Reports what the store found as it stored a record, admitted here or received from a peer: Versions under an
+    /// Observation Sequence admitted before its Descriptor, or records which contend, unless they are an Observation's
+    /// in an SC whose policy settles them (records.md Section 6.4).
+    fn report_stored(&self, record: &Record, stored: &Stored, now: Time) -> anyhow::Result<Vec<Item>> {
+        let mut reported = Vec::new();
         match stored {
-            Stored::UnderObservationSequence => {
-                return Ok(rejected(
-                    Check::Form,
-                    format!(
-                        "{} is under an Observation Sequence's ID, which names only Observations",
-                        item.value().id()
-                    ),
-                    reported,
-                ));
-            }
             Stored::Strays => {
                 reported.push(self.report(
                     record.security_context(),
@@ -416,7 +443,7 @@ impl<'a> Perimeter<'a> {
                     });
                 if !settled {
                     let subject = if contest.kind == ExceptionKind::Heads {
-                        record_object_id(&record)
+                        record_object_id(record)
                     } else {
                         *record.id()
                     };
@@ -435,7 +462,70 @@ impl<'a> Perimeter<'a> {
             }
             _ => {}
         }
-        Ok(Answer::Accepted { record: item, reported })
+        Ok(reported)
+    }
+
+    /// Takes a record received from a peer by Replication (replication.md Section 3.4): checks it as any reader can,
+    /// against the Keys this Node holds, and stores it with the peer it came from, reporting what storing it found as
+    /// [`Perimeter::admit`] does. One signed by a Key this Node does not yet hold is neither stored nor refused, but
+    /// given back to be held aside until the Key arrives; one which does not verify against the Keys it names is
+    /// reported, as `NOTARISATION_INVALID`, and not stored.
+    pub fn receive(&self, item: &Item, from: &BruceId, now: Time) -> anyhow::Result<Receipt> {
+        self.receive_superseding(item, &[], from, now)
+    }
+
+    /// Takes a record received from a peer as [`Self::receive`] does, given with the Versions of its Object the peer
+    /// dropped as superseded by it, as a Full Copy gives them: the peer's word, as a Trusted Node of the Domain, which
+    /// lets this store drop a Version it holds of which it never saw the Versions between (records.md Section 6.2).
+    pub fn receive_superseding(
+        &self,
+        item: &Item,
+        supersedes: &[BruceId],
+        from: &BruceId,
+        now: Time,
+    ) -> anyhow::Result<Receipt> {
+        let keys = StoreKeys(self);
+        let named = std::iter::once(item.value().signature()).chain(
+            item.metadata()
+                .notarisations()
+                .iter()
+                .map(|notarisation| notarisation.signature()),
+        );
+        for signature in named {
+            if keys.key(signature.key()).is_none() {
+                return Ok(Receipt::Unverified(format!(
+                    "The Key {} is not yet held",
+                    signature.key()
+                )));
+            }
+        }
+        let record = match check(item, &keys) {
+            Ok(record) => record,
+            Err(error) => {
+                let reason = format!("{error:#}");
+                let submission: Record = read(item.value().submission())?;
+                let report = ExceptionReport::builder()
+                    .with_evidence(vec![exceptions::evidence(item)?])
+                    .with_carried(vec![item.value().clone()])
+                    .with_concerned(Vec::<BruceId>::new())
+                    .with_referring(Vec::<BruceId>::new())
+                    .build()
+                    .context("Unable to make an Exception's report")?;
+                let reported = self.report(
+                    submission.security_context(),
+                    ExceptionKind::NotarisationInvalid,
+                    *submission.id(),
+                    report,
+                    now,
+                )?;
+                return Ok(Receipt::Invalid { reason, reported });
+            }
+        };
+        let stored = self
+            .storage
+            .put_superseding(item, supersedes, Some(&from.canonical()))?;
+        let reported = self.report_stored(&record, &stored, now)?;
+        Ok(Receipt::Stored { stored, reported })
     }
 
     /// Where a record is listed by an IndexEntry beside it (domains.md Section 6): the index, its owner, the SC it is
@@ -939,7 +1029,25 @@ impl<'a> Perimeter<'a> {
                 if *record.id() != index_owner || *record.domain() != *self.storage.domain() {
                     return Ok(refuse(Check::Form, "An SC's record is its own, in this Domain"));
                 }
+                // A Principal's own SC names it, and the Principal names the SC, so that the SC's record cannot claim
+                // another's.
+                if let Some(principal) = record.principal()
+                    && self
+                        .principal(principal)?
+                        .is_none_or(|held| *held.security_context() != index_owner)
+                {
+                    return Ok(refuse(
+                        Check::Rules,
+                        format!("{principal} is not a Principal whose own SC is {index_owner}"),
+                    ));
+                }
                 if let Some(held_sc) = sc {
+                    if held_sc.principal() != record.principal() {
+                        return Ok(refuse(
+                            Check::Rules,
+                            "The Principal whose own SC it is is fixed when it is made",
+                        ));
+                    }
                     if held_sc.encrypted() != record.encrypted() {
                         return Ok(refuse(
                             Check::Rules,
@@ -1048,11 +1156,18 @@ impl<'a> Perimeter<'a> {
                     .check_owned(object, &descriptor, owner, sort)?
                     .map(|()| kind.to_string()));
             }
-            if descriptor.proposes_to() == Some(self.domain.sub_blocks())
-                && !serde_json::from_str::<SubBlockRequest>(object.payload())
-                    .is_ok_and(|request| *request.node() == writer)
-            {
-                return Ok(refuse(Check::Rules, "A sub-Block request is a Node's own, for itself"));
+            // A sub-Block request is a Node's own, for itself, or an Owner's, an Admin of the Root SC, for a Node it
+            // is adding, as part of approving it (domains.md Section 2.7).
+            if descriptor.proposes_to() == Some(self.domain.sub_blocks()) {
+                let Ok(request) = serde_json::from_str::<SubBlockRequest>(object.payload()) else {
+                    return Ok(refuse(Check::Form, "The payload is not a sub-Block request"));
+                };
+                if *request.node() != writer && !self.holds(&writer, self.root_sc(), Permission::Admin)? {
+                    return Ok(refuse(
+                        Check::Rules,
+                        "A sub-Block request is a Node's own, for itself, or an Owner's for a Node it adds",
+                    ));
+                }
             }
             // A revocation list's records are Revocations, by the list's owner (domains.md Section 3.6).
             if kind == directory::KIND
@@ -1225,6 +1340,35 @@ impl<'a> Perimeter<'a> {
         self.admit(&submit(&record, self.signer)?, "data", &SortKey::Application, now)
     }
 
+    /// Withdraws a sub-Block from a Node, as the Domain's sub-Blocks' sequencer and Owning Principal, as when a Node is
+    /// removed, after which the Perimeter admits nothing new under it (domains.md Section 2.2).
+    pub fn withdraw_sub_block(&self, node: &BruceId, prefix: &str, now: Time) -> anyhow::Result<Answer> {
+        let sequence = *self.domain.sub_blocks();
+        let withdrawal = SubBlockGrant::builder()
+            .with_node(*node)
+            .with_sub_block(prefix.to_string())
+            .with_status(SubBlockStatus::Withdrawn)
+            .build()
+            .context("Unable to make a sub-Block withdrawal")?;
+        let id = self.next_id()?;
+        let record = Record::Object(
+            Object::builder()
+                .with_id(id)
+                .with_object_id(id)
+                .with_predecessors(Vec::<BruceId>::new())
+                .with_sequence(sequence)
+                .with_security_context(*self.nodes_sc())
+                .with_author(self.node)
+                .with_sort_key(owned::position_key(owned::head(self.storage, &sequence)? + 1))
+                .with_signed_at(self.signer.signing_time(now)?)
+                .with_content_type("application/json")
+                .with_payload(serde_json::to_string(&withdrawal)?)
+                .build()
+                .context("Unable to make a sub-Block withdrawal's record")?,
+        );
+        self.admit(&submit(&record, self.signer)?, "data", &SortKey::Application, now)
+    }
+
     /// Asks for another sub-Block for this Node: granted at once if this Node is the Domain's sub-Blocks' sequencer, or
     /// else a Proposal, which the sequencer answers (domains.md Section 2.2).
     pub fn request_sub_block(&self, now: Time) -> anyhow::Result<Answer> {
@@ -1302,11 +1446,16 @@ impl<'a> Perimeter<'a> {
 
     /// Answers every sub-Block request not yet answered, in the order they were made, as the Domain's sub-Blocks'
     /// sequencer: the decider of records.md Section 7, which is bruce-db's own code.
+    /// A request for a Node no longer a member of the Nodes SC, one removed, as when an Owner cancels adding it, is
+    /// left unanswered, so that no sub-Block is granted to a Node which may not write.
     pub fn decide_sub_block_requests(&self, now: Time) -> anyhow::Result<Vec<Answer>> {
-        self.unanswered_sub_block_requests()?
-            .into_iter()
-            .map(|(proposal, request)| self.grant_sub_block(request.node(), Some(proposal), now))
-            .collect()
+        let mut answers = Vec::new();
+        for (proposal, request) in self.unanswered_sub_block_requests()? {
+            if self.holds(request.node(), self.nodes_sc(), Permission::Write)? {
+                answers.push(self.grant_sub_block(request.node(), Some(proposal), now)?);
+            }
+        }
+        Ok(answers)
     }
 
     /// The next ID this Node issues, from its allocator.
@@ -1615,20 +1764,19 @@ mod tests {
 
         /// An SC's record, made under the parent given.
         fn sc_under(&self, id: BruceId, parent: BruceId) -> String {
-            serde_json::to_string(
-                &SecurityContext::builder()
-                    .with_id(id)
-                    .with_domain(self.ids.domain)
-                    .with_cipher_suite(SUITE_1)
-                    .with_encrypted(false)
-                    .with_conflict_resolution(ConflictResolutionPolicy::Settle)
-                    .with_parent(parent)
-                    .with_handles_exceptions(false)
-                    .with_exceptions_parent(self.ids.exceptions_sc)
-                    .build()
-                    .unwrap(),
-            )
-            .unwrap()
+            serde_json::to_string(&self.sc_builder(id, parent).build().unwrap()).unwrap()
+        }
+
+        fn sc_builder(&self, id: BruceId, parent: BruceId) -> crate::records::SecurityContextBuilder {
+            SecurityContext::builder()
+                .with_id(id)
+                .with_domain(self.ids.domain)
+                .with_cipher_suite(SUITE_1)
+                .with_encrypted(false)
+                .with_conflict_resolution(ConflictResolutionPolicy::Settle)
+                .with_parent(parent)
+                .with_handles_exceptions(false)
+                .with_exceptions_parent(self.ids.exceptions_sc)
         }
 
         /// Alice, an Owner, makes a Principal of the type given, with its own SC, and gives it Admin, Read and Write
@@ -1654,16 +1802,25 @@ mod tests {
                 "-",
                 principal,
             ));
-            accepted(self.write(
-                own_sc,
-                Index::SecurityContextRecord,
-                &own_sc,
-                own_sc,
-                alice,
-                &self.founder,
-                "-",
-                self.sc(own_sc),
-            ));
+            accepted(
+                self.write(
+                    own_sc,
+                    Index::SecurityContextRecord,
+                    &own_sc,
+                    own_sc,
+                    alice,
+                    &self.founder,
+                    "-",
+                    serde_json::to_string(
+                        &self
+                            .sc_builder(own_sc, self.ids.root_sc)
+                            .with_principal(id)
+                            .build()
+                            .unwrap(),
+                    )
+                    .unwrap(),
+                ),
+            );
             let (membership, payload) =
                 self.membership(own_sc, id, &[Permission::Admin, Permission::Read, Permission::Write]);
             let sort = id.canonical();
@@ -2093,6 +2250,232 @@ mod tests {
             }
             last = Some(id);
         }
+    }
+
+    #[test]
+    fn an_sc_names_the_principal_whose_own_sc_it_is_and_no_other() {
+        let domain = domain();
+        domain.make_bob();
+        let ids = &domain.ids;
+        let other = BruceId::from_literal("Z-J70-011-1B0");
+        let claim = |sc: BruceId, principal: BruceId| {
+            serde_json::to_string(
+                &domain
+                    .sc_builder(sc, ids.root_sc)
+                    .with_principal(principal)
+                    .build()
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let (check, reason, _) = refused(domain.write(
+            other,
+            Index::SecurityContextRecord,
+            &other,
+            other,
+            ids.owner,
+            &domain.founder,
+            "-",
+            claim(other, BOB),
+        ));
+        assert_eq!(check, Check::Rules, "{reason}");
+        assert!(reason.contains("not a Principal whose own SC"), "{reason}");
+        // Bob's own SC names him, which is fixed: a new Version of its record may not drop or change it.
+        let (record, now) = domain.entry(
+            BruceId::from_literal("Z-J70-011-1B1"),
+            BOB_SC,
+            Some(BOB_SC),
+            Index::SecurityContextRecord,
+            &BOB_SC,
+            BOB_SC,
+            ids.owner,
+            domain.sc(BOB_SC),
+        );
+        let (check, reason, _) = refused(domain.submit(&record, &domain.founder, "-", now));
+        assert_eq!(check, Check::Rules, "{reason}");
+        assert!(reason.contains("fixed"), "{reason}");
+    }
+
+    #[test]
+    fn a_node_pulls_another_nodes_feed_and_holds_aside_what_it_cannot_yet_verify() {
+        use crate::node::Node;
+        use crate::storage::{Cursor, Feed};
+        let domain = domain();
+        let ids = domain.ids;
+        let node_a = Node::open(&domain.storage, ids.node, &domain.node).unwrap();
+        let generation = domain.storage.generation().unwrap();
+        let page = |feed: Feed| match feed {
+            Feed::Page { changes, last, .. } => (changes, last),
+            other => panic!("not a page: {other:?}"),
+        };
+
+        // A second store of the Domain, begun with the Founding's records as joining a Node would begin it, its Cursor of
+        // the first Node at the Founding's end.
+        let root_b = TestDir::new("replica");
+        let reads = domain.clock.clone();
+        let storage_b = FileStorage::open_with_clock(
+            &root_b.path().join(crate::storage::ROOT),
+            &ids.domain,
+            Box::new(move || {
+                time::OffsetDateTime::from_unix_timestamp(reads.load(std::sync::atomic::Ordering::Relaxed)).unwrap()
+            }),
+        )
+        .unwrap();
+        let (founding, founded_last) = page(domain.storage.changes(generation, 0, 1000).unwrap());
+        for change in &founding {
+            storage_b.put(&change.record, Some(&ids.node.canonical())).unwrap();
+        }
+        storage_b
+            .set_cursor(Cursor {
+                node: ids.node,
+                generation,
+                number: founded_last,
+            })
+            .unwrap();
+        let node_b = Node::open(&storage_b, ids.node, &domain.node).unwrap();
+
+        // On the first Node, Bob is made, with his Key, and, as a member of the Nodes SC, asks for a sub-Block.
+        domain.make_bob();
+        let nodes = ids.nodes_sc;
+        let (id, payload) = domain.membership(nodes, BOB, &[Permission::Read, Permission::Write]);
+        accepted(domain.write(
+            id,
+            Index::SecurityContextMemberships,
+            &nodes,
+            nodes,
+            ids.owner,
+            &domain.founder,
+            &BOB.canonical(),
+            payload,
+        ));
+        let request_id = BruceId::from_literal("Z-J70-011-1A0");
+        let (signed_at, now) = domain.times();
+        let request = Record::Object(
+            Object::builder()
+                .with_id(request_id)
+                .with_object_id(request_id)
+                .with_predecessors(Vec::<BruceId>::new())
+                .with_sequence(ids.sub_block_proposals)
+                .with_security_context(nodes)
+                .with_author(BOB)
+                .with_sort_key(signed_at.to_string())
+                .with_signed_at(signed_at)
+                .with_content_type("application/json")
+                .with_payload(
+                    serde_json::to_string(&SubBlockRequest::builder().with_node(BOB).build().unwrap()).unwrap(),
+                )
+                .build()
+                .unwrap(),
+        );
+        accepted(
+            domain
+                .perimeter()
+                .admit(
+                    &submit(&request, &domain.bob).unwrap(),
+                    "data",
+                    &SortKey::Application,
+                    now,
+                )
+                .unwrap(),
+        );
+
+        // The second Node is given the page with Bob's request first, before his Key: it is held aside, and stored once
+        // the rest of the page has brought the Key. (Only the request is moved: an Object's later Version before its
+        // Predecessors would be taken for a fork, which one writer's feed never gives; replication.md Section 10.)
+        let Feed::Page {
+            generation: served_generation,
+            mut changes,
+            last,
+            more,
+        } = node_a.changes(&ids.node, generation, founded_last, 1000).unwrap()
+        else {
+            panic!("a page")
+        };
+        let at = changes
+            .iter()
+            .position(|change| change.record.value().id() == &request_id)
+            .unwrap();
+        let moved = changes.remove(at);
+        changes.insert(0, moved);
+        let count = changes.len();
+        let (_, now) = domain.times();
+        let received = node_b
+            .receive(
+                &ids.node,
+                Feed::Page {
+                    generation: served_generation,
+                    changes,
+                    last,
+                    more,
+                },
+                now,
+            )
+            .unwrap();
+        assert!(received.held_aside >= 1, "{received:?}");
+        assert_eq!(received.released, received.held_aside, "{received:?}");
+        assert_eq!(received.stored + received.held_aside, count, "{received:?}");
+        assert!(storage_b.held_aside().unwrap().is_empty());
+        assert!(
+            !storage_b.get_version(&request_id).unwrap().is_empty(),
+            "Bob's request is held"
+        );
+        assert_eq!(storage_b.cursor(&ids.node).unwrap().unwrap().number, last);
+
+        // Pulling again brings nothing; a grant made later on the first Node is brought by the next pull.
+        let fetch = |cursor: &Cursor| node_a.changes(&ids.node, cursor.generation, cursor.number, 2);
+        let (_, now) = domain.times();
+        assert_eq!(node_b.pull(&ids.node, fetch, now).unwrap().stored, 0);
+        accepted(domain.perimeter().request_sub_block(now).unwrap());
+        let (_, now) = domain.times();
+        let pulled = node_b.pull(&ids.node, fetch, now).unwrap();
+        assert!(pulled.stored >= 1, "{pulled:?}");
+        assert_eq!(owned::grants(&storage_b, &ids.sub_blocks).unwrap().len(), 2);
+
+        // The second Node does not send back what came from the first.
+        let (back, _) = page(node_b.changes(&ids.node, generation, 0, 1000).unwrap());
+        assert!(back.is_empty(), "{back:?}");
+
+        // A stranger, whom the Domain does not know, is served nothing; Bob, only the records of the SCs he may read:
+        // the Public SC, as everyone the Domain knows may (Rule 7), his own and the Nodes SC.
+        let (all, _) = page(domain.storage.changes(generation, 0, 1000).unwrap());
+        let stranger = BruceId::from_literal("Z-J70-011-1ZZ");
+        assert!(
+            page(node_a.changes(&stranger, generation, 0, 1000).unwrap())
+                .0
+                .is_empty()
+        );
+        let (bobs, _) = page(node_a.changes(&BOB, generation, 0, 1000).unwrap());
+        assert!(
+            !bobs.is_empty() && bobs.len() < all.len(),
+            "{} of {}",
+            bobs.len(),
+            all.len()
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        for change in &bobs {
+            let record: Record = read(change.record.value().submission()).unwrap();
+            assert!(
+                [ids.public_sc, BOB_SC, nodes].contains(record.security_context()),
+                "{record:?}"
+            );
+            seen.insert(*record.security_context());
+        }
+        assert!(seen.contains(&ids.public_sc));
+
+        // A record whose signature does not verify against the Key it names is reported and not stored.
+        let mut forged = serde_json::to_value(&all[0].record).unwrap();
+        let signature = forged["value"]["signature"]["value"].as_str().unwrap().to_string();
+        let flipped = if signature.starts_with('A') { "B" } else { "A" };
+        forged["value"]["signature"]["value"] = serde_json::Value::String(format!("{flipped}{}", &signature[1..]));
+        let forged: Item = serde_json::from_value(forged).unwrap();
+        let (_, now) = domain.times();
+        let Receipt::Invalid { reported, .. } = domain.perimeter().receive(&forged, &BOB, now).unwrap() else {
+            panic!("a forged signature is invalid")
+        };
+        let Record::Exception(exception) = read::<Record>(reported.value().submission()).unwrap() else {
+            panic!("an Exception is reported")
+        };
+        assert_eq!(*exception.kind(), ExceptionKind::NotarisationInvalid);
     }
 
     #[test]

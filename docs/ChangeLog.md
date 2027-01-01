@@ -2,27 +2,80 @@
 
 # Release 0.5.0
 
+bruce-db's design, in `docs/`, built: Domains of Principals and Security Contexts, records signed by their Authors and
+notarised by Trusted Nodes, Bruce IDs, and Nodes which replicate with one another.
+
 ## New
 
 - **The record types,** `records`, generated from the schema in docs/record-types.md: the record and its signed
   texts, the System Entities, the Registry's records and the messages of Replication, each read and written as the JSON
   that document shows, with the types of its scalars in `scalars`, each read strictly in one form.
-- **Records signed and admitted,** `record`: a submission composed once as a signed text and signed by its Author,
-  named by its Content Hash; a Trusted Node's checks of it, its hash, its form, its Author's signature and its Version
-  Time, before it assigns its Absolute ID and notarises it; and a check of a stored record, from its bytes and the Keys
-  alone, of its hash, its Author's signature and its chain of Notarisations.
-- **Founding,** `founding`: a Domain and its first Owner made in one operation, every record signed by the founder and
-  notarised by the founding Node, with an optional start date from which they are in force, so that data kept before
-  the Domain existed can be brought in. bruce-db's indexes, `index`, are named by their owner and a well-known ID.
-- **A file backend for records,** `storage`: every Version kept, under a sort key ending with its Absolute ID, a copy
-  arriving with more Notarisations merged into the one held, a Journal of an hour a file, compacted into a file a day
-  for each Sequence and then kept for three days, and every line checksummed, a damaged one skipped and noted. Sequences
-  are spread over directories by a CRC32 of their hash keys, evenly whatever kind of ID they have.
+- **Records signed and notarised,** `record`: a submission, a Version of an Object, an Observation or an Exception, is
+  a signed text, signed by its Author through a `Signer` and verified as its bytes are, never serialised again; its IDs
+  are allocated by the writer's Node, and a Trusted Node's Notary checks the signature and the signing time and
+  countersigns it. A stored record is checked from its bytes and the Keys alone: its Author's signature and its chain
+  of Notarisations.
+- **The Perimeter,** `perimeter`: what a Trusted Node checks when a record is submitted, in the design's order, against
+  the records it holds: the record's form and place, its signature and signing time, its Author's Permissions in its SC,
+  the rules of Attestations, Revocations, Delegations, Keys and Memberships, that its IDs lie in the Domain's Blocks,
+  and its encryption and expiry. A record which passes is notarised and stored in one batch with the entries which list
+  it in bruce-db's indexes; a contention found on the way is reported as a Domain Exception.
+- **Founding,** `founding`: a Domain and its first Owner made in one operation on one Trusted Node, every record
+  written by the founder and notarised by the founding Node: the founder's Keys, the Root, Public, Directory, Nodes and
+  Exceptions SCs, the Domain's record, the founder's Principal and Membership, and the Node's own Principal, Key, SC
+  and first sub-Block, each listed in its indexes. `Founding::private` founds one in a random private Block, for a
+  trial or an application of one's own.
+- **IDs,** `allocator` and `owned`: a Node issues the IDs of the sub-Blocks granted to it, reserving them in batches
+  under a mark which is a record of its own, so that it survives a restart and a rebuilt store. The Domain's sub-Blocks
+  are an Owned Sequence, which one Node, the sequencer, writes in order, granting a sub-Block to a Node which asks, so
+  that no two Nodes are given the same IDs.
+- **The directory, Delegations and Domain Exceptions,** `directory`, `delegation` and `exceptions`: what one Principal
+  says of another, as Attestations with revocation lists and Blobs, verifiable by anyone holding them; an Actor's
+  permission to write in its Subject's name; and the records of an Exception, whose state every Node works out alike.
+- **A file backend,** `storage`: a Journal of an hour a file, compacted into each Sequence's files, one for records
+  with no date and one a day, and kept for three days after for readers catching up; a Record Index from each Version
+  ID to its record; a put which changes nothing for a record held, adds the Notarisations it lacks, and keeps the winner
+  where records contend; batches put whole or not at all; and every line checksummed, a damaged one skipped and noted.
 - **A Key Store,** `keystore`: a machine's private keys in one file protected by a passphrase, through Argon2id, the
   keys encrypted under AES-256-GCM in a COSE_Encrypt0 whose header cannot be altered, zeroised when it is locked;
-  signing is done inside it, so an application never handles a signing key.
+  signing is done inside it, so an application never handles a signing key. A key made before its ID was known, as a
+  machine joining a Domain makes one, can be kept under the ID it is given later.
+- **Nodes,** `node`: a Trusted Node over its store, which issues IDs, tends itself, granting and asking for sub-Blocks
+  and checking again records it could not yet verify, and replicates. It serves its feed, its Journal after a reader's
+  Cursor, giving each reader only the records of SCs it may read and never what came from it, and pulls a peer's,
+  holding aside what it cannot yet verify. A Node with no Cursor of a peer, or too far behind, makes a Full Copy, a
+  page at a time, each Version with the IDs of those it superseded. Every request's cost is bounded, a page at most
+  1,024 records and a Full Copy's page at most 4,096 reads, whatever is asked.
+- **Held pulls,** `Node::changes_held` and `Pace`: a reader may ask a Node to hold its pull until there is something
+  new, so that a record reaches it within a round trip of being stored, and nothing is read while nothing changes. How
+  long to wait, and how often to ask, are the application's choice. A Node holds as many as it has room for, sixteen
+  on a computer by default and none on a device, and answers the one held longest "come back later", with when, to
+  make room; `Node::close` answers them all when the host stops.
+- **Following changes,** `Node::follow`: an application on the Node's own machine follows a Sequence or an SC in its
+  store, given each record as it arrives, reading only what is new.
+- **The transport,** `transport`, and, with the `http` feature, a server and a client in `http`: each request signed
+  by its asker's Key, over its method, its target, its time and, for a POST, its body; HTTP's `503` with `Retry-After`
+  to come back later; a server answering requests side by side, at most 32 at once. A device's firmware serves the same
+  requests with its own HTTP server.
+- **Joining a Node,** `joining`, and, with the `mdns` feature, finding machines on the local network, `mdns`: a machine
+  waiting to join advertises itself as `_bruce-db._tcp`; an Owner offers it the Domain, and one six-digit code, shown
+  on both screens, made from the machine's key, a nonce it committed to and the offer, proves each to the other. The
+  Owner's application then writes the Node's records and its sub-Block, the Owner confirms on the machine too, and the
+  machine begins its store from the Founding's records, checked against a hash in the offer, and copies the Domain. A
+  cancellation, which only the Owner may send, removes what was written.
 - **A command line,** `bruce-db`, with the `cli` feature: founds a trial Registry Domain, a Key Store and a store in a
   new directory, and lists and checks a store's records.
+- **The `chat` example,** a chat in the terminal between machines, each a Node of one Domain: founding, joining with
+  `/scan` and `/add`, and messages carried by replication as they are written. How they travel, and what happens when
+  machines go offline, is in docs/chat-app.md.
+- **A browser,** in `browser/`, a desktop app, not published, for looking at a store: its Sequences, each record in
+  full, its payload pretty-printed and as stored, and whether it checks.
+
+## Changed
+
+- **0.4.0's store and its Security Contexts are replaced** by the design above: `Store`, `Security`, their records and
+  the `key` and `id` modules are gone, and a store written by 0.4.0 is not read: an application using 0.4.0 moves its
+  data across itself.
 
 # Release 0.4.0
 

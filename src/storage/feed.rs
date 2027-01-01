@@ -10,6 +10,8 @@
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use anyhow::Context;
 use bruce_graphql::bruce_id::BruceId;
@@ -58,6 +60,53 @@ pub enum Feed {
     /// damaged line could not be read: the reader makes a Full Copy (replication.md Section 5).
     #[serde(rename_all = "camelCase")]
     TooFarBehind { generation: u32, oldest: u64 },
+    /// Nothing for the reader now: the Node had no room to start, or to go on holding, its request, and asks it to come
+    /// back after the seconds given, or to go to another Node which holds the same data (replication.md Section 3.5).
+    /// The reader's Cursor stays where it was.
+    #[serde(rename_all = "camelCase")]
+    ComeBackLater { seconds: u32 },
+}
+
+/// A signal raised each time a store's Journal grows, by a count of the times, so that a Node holding a reader's
+/// request for changes until there is something to serve it wakes at once, and wakes no one else.
+#[derive(Debug, Default)]
+pub struct Grown {
+    times: Mutex<u64>,
+    signal: Condvar,
+}
+
+impl Grown {
+    /// How many times the Journal has grown, to wait past: read before the feed is, so that growth between the two is
+    /// not missed.
+    pub fn times(&self) -> u64 {
+        self.times.lock().map(|times| *times).unwrap_or_default()
+    }
+
+    /// Says that the Journal grew.
+    pub(super) fn raise(&self) {
+        if let Ok(mut times) = self.times.lock() {
+            *times += 1;
+        }
+        self.signal.notify_all();
+    }
+
+    /// Wakes every waiter without the Journal having grown, so that each looks again at why it waits, as when a Node
+    /// makes room among the requests it holds, or closes.
+    pub fn wake(&self) {
+        let _times = self.times.lock();
+        self.signal.notify_all();
+    }
+
+    /// Waits until the Journal has grown past `seen` times, or for `timeout`, or until woken, whichever is first.
+    pub fn wait(&self, seen: u64, timeout: Duration) {
+        let Ok(times) = self.times.lock() else {
+            return;
+        };
+        if *times != seen {
+            return;
+        }
+        let _ = self.signal.wait_timeout(times, timeout);
+    }
 }
 
 /// What a reader keeps for each Node it pulls from (replication.md Section 3.2): the Node, the generation of its store,

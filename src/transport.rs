@@ -19,6 +19,7 @@ use anyhow::{Context, anyhow, bail, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use bruce_graphql::bruce_id::BruceId;
+use sha2::{Digest, Sha256};
 
 use crate::node::{CopyAnswer, CopyToken};
 use crate::record::{CLOCK_ALLOWANCE, Keys, Signer, verify};
@@ -37,13 +38,15 @@ pub const DEFAULT_PAGE: usize = 256;
 
 pub use crate::node::MAX_PAGE;
 
-/// A request to a Node, as its HTTP server gives it: the method, the target, the path and query as sent, and the
-/// `Authorization` header, if there is one.
+/// A request to a Node, as its HTTP server gives it: the method, the target, the path and query as sent, the
+/// `Authorization` header, if there is one, and the body, empty for a GET. A request which changes something is a POST,
+/// with what it says in its body.
 #[derive(Debug, Clone, Copy)]
 pub struct Request<'r> {
     pub method: &'r str,
     pub target: &'r str,
     pub authorization: Option<&'r str>,
+    pub body: &'r [u8],
 }
 
 /// A Node's answer, for its HTTP server to send.
@@ -52,6 +55,8 @@ pub struct Response {
     pub status: u16,
     pub content_type: &'static str,
     pub body: Vec<u8>,
+    /// How many seconds the asker is to stay away, sent as HTTP's `Retry-After`, when the Node has no room for it.
+    pub retry_after: Option<u32>,
 }
 
 impl Response {
@@ -61,7 +66,28 @@ impl Response {
             status,
             content_type: "text/plain; charset=utf-8",
             body: text.into().into_bytes(),
+            retry_after: None,
         }
+    }
+
+    /// The answer of a Node with no room for a request, 503 with `Retry-After`, as an HTTP server gives it too when it
+    /// has more requests under way than it takes (replication.md Section 3.5).
+    pub fn come_back_later(seconds: u32) -> Response {
+        Response {
+            retry_after: Some(seconds),
+            ..Response::text(
+                503,
+                format!("No room for the request now; come back after {seconds} seconds"),
+            )
+        }
+    }
+
+    /// A page of the feed, or "come back later" as [`Response::come_back_later`] answers it.
+    pub fn feed(feed: &Feed) -> anyhow::Result<Response> {
+        Ok(match feed {
+            Feed::ComeBackLater { seconds } => Response::come_back_later(*seconds),
+            _ => Response::json(feed)?,
+        })
     }
 
     /// An answer in JSON.
@@ -70,6 +96,7 @@ impl Response {
             status: 200,
             content_type: "application/json",
             body: serde_json::to_vec(value).context("Unable to write the answer as JSON")?,
+            retry_after: None,
         })
     }
 }
@@ -81,6 +108,8 @@ pub struct ChangesRequest {
     pub generation: u32,
     pub after: u64,
     pub limit: usize,
+    /// How many seconds the reader asks the Node to hold the request when it has nothing new: zero for none.
+    pub wait: u32,
 }
 
 impl ChangesRequest {
@@ -91,13 +120,29 @@ impl ChangesRequest {
             generation: cursor.generation,
             after: cursor.number,
             limit,
+            wait: 0,
+        }
+    }
+
+    /// The same request, asking the Node to hold it for up to the time given when it has nothing new, in whole
+    /// seconds, rounded up.
+    pub fn waiting(self, wait: std::time::Duration) -> ChangesRequest {
+        let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+        ChangesRequest {
+            wait: u32::try_from(seconds).unwrap_or(u32::MAX),
+            ..self
         }
     }
 
     /// The target the request is sent to, its path and query.
     pub fn target(&self) -> String {
+        let wait = if self.wait > 0 {
+            format!("&wait={}", self.wait)
+        } else {
+            String::new()
+        };
         format!(
-            "{PREFIX}/{}/changes?generation={}&after={}&limit={}",
+            "{PREFIX}/{}/changes?generation={}&after={}&limit={}{wait}",
             self.domain.canonical(),
             self.generation,
             self.after,
@@ -115,13 +160,14 @@ impl ChangesRequest {
 
     fn read(domain: &str, query: &str) -> anyhow::Result<ChangesRequest> {
         let domain = BruceId::parse_str(domain).map_err(|error| anyhow!("{domain} is not a Domain's ID: {error:#}"))?;
-        let (mut generation, mut after, mut limit) = (None, None, None);
+        let (mut generation, mut after, mut limit, mut wait) = (None, None, None, None);
         for field in query.split('&').filter(|field| !field.is_empty()) {
             let (name, value) = field.split_once('=').unwrap_or((field, ""));
             match name {
                 "generation" => generation = Some(value.parse().context("The generation is not a number")?),
                 "after" => after = Some(value.parse().context("After is not a number")?),
                 "limit" => limit = Some(value.parse::<usize>().context("The limit is not a number")?),
+                "wait" => wait = Some(value.parse::<u32>().context("The wait is not a number of seconds")?),
                 other => bail!("The query has a field {other}, which a request for changes does not"),
             }
         }
@@ -130,6 +176,7 @@ impl ChangesRequest {
             generation: generation.context("The query names no generation")?,
             after: after.context("The query names no number to start after")?,
             limit: limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE),
+            wait: wait.unwrap_or(0),
         })
     }
 }
@@ -217,15 +264,30 @@ pub fn read_joining(status: u16, body: &[u8]) -> anyhow::Result<crate::joining::
     serde_json::from_slice(body).context("The Node's answer is not a joining Node's records")
 }
 
-/// The bytes a request's signature covers: what it is, the method, the target and the signing time, a line each.
-fn signed_bytes(method: &str, target: &str, time: &str) -> Vec<u8> {
-    format!("bruce-db request\n{method}\n{target}\n{time}").into_bytes()
+/// The bytes a request's signature covers: what it is, the method, the target and the signing time, a line each, and,
+/// for a request with a body, the SHA-256 of the body, in hex, on a line of its own, so that the body cannot be changed
+/// on the way either.
+fn signed_bytes(method: &str, target: &str, time: &str, body: &[u8]) -> Vec<u8> {
+    let mut text = format!("bruce-db request\n{method}\n{target}\n{time}");
+    if !body.is_empty() {
+        let digest: String = Sha256::digest(body).iter().map(|byte| format!("{byte:02x}")).collect();
+        text.push('\n');
+        text.push_str(&digest);
+    }
+    text.into_bytes()
 }
 
-/// The `Authorization` header of a request, signed at `now` by the reader's signer.
-pub fn authorization(signer: &dyn Signer, method: &str, target: &str, now: Time) -> anyhow::Result<String> {
+/// The `Authorization` header of a request, with the body given, empty for a GET, signed at `now` by the asker's
+/// signer.
+pub fn authorization(
+    signer: &dyn Signer,
+    method: &str,
+    target: &str,
+    body: &[u8],
+    now: Time,
+) -> anyhow::Result<String> {
     let time = now.to_string();
-    let signature = signer.sign(&signed_bytes(method, target, &time))?;
+    let signature = signer.sign(&signed_bytes(method, target, &time, body))?;
     Ok(format!(
         "{SCHEME} key=\"{}\", time=\"{time}\", signature=\"{}\"",
         signature.key().canonical(),
@@ -234,7 +296,8 @@ pub fn authorization(signer: &dyn Signer, method: &str, target: &str, now: Time)
 }
 
 /// The Principal a request was signed by, checked against the Keys the Node holds at its time `now`: the Key is
-/// known, a current signing Key, and signed the method, the target and a time within the clock allowance of `now`.
+/// known, a current signing Key, and signed the method, the target, the body, if there is one, and a time within the
+/// clock allowance of `now`.
 pub fn authenticate(keys: &dyn Keys, request: &Request, now: Time) -> anyhow::Result<BruceId> {
     let header = request
         .authorization
@@ -284,16 +347,21 @@ pub fn authenticate(keys: &dyn Keys, request: &Request, now: Time) -> anyhow::Re
         .context("Unable to read the signature")?;
     verify(
         keys,
-        &signed_bytes(request.method, request.target, time),
+        &signed_bytes(request.method, request.target, time, request.body),
         &signature,
         &principal,
     )?;
     Ok(principal)
 }
 
-/// Reads a Node's answer to a request for its changes: a page, or that the Cursor is too far behind, or the Node's
-/// refusal, with what it said.
-pub fn read_feed(status: u16, body: &[u8]) -> anyhow::Result<Feed> {
+/// Reads a Node's answer to a request for its changes, with its `Retry-After`, if it had one: a page, or that the
+/// Cursor is too far behind, or to come back later, or the Node's refusal, with what it said.
+pub fn read_feed(status: u16, retry_after: Option<u32>, body: &[u8]) -> anyhow::Result<Feed> {
+    if status == 503
+        && let Some(seconds) = retry_after
+    {
+        return Ok(Feed::ComeBackLater { seconds });
+    }
     if status != 200 {
         bail!("The Node answered {status}: {}", String::from_utf8_lossy(body).trim());
     }
@@ -403,17 +471,31 @@ mod tests {
         let (signer, keys) = reader();
         let target = "/bruce-db/v1/00000000000000000ZJ70000000/changes?generation=1&after=0&limit=10";
         let signed_at = at("2026-12-19T10:00:00Z");
-        let header = authorization(&signer, "GET", target, signed_at).unwrap();
+        let header = authorization(&signer, "GET", target, &[], signed_at).unwrap();
         let request = |target, authorization| Request {
             method: "GET",
             target,
             authorization,
+            body: &[],
         };
         let now = at("2026-12-19T10:00:30Z");
         assert_eq!(
             authenticate(&keys, &request(target, Some(&header)), now).unwrap(),
             READER
         );
+
+        // A body is signed too: the same request with another body fails.
+        let body = b"{\"offer\":1}";
+        let posted = authorization(&signer, "POST", target, body, signed_at).unwrap();
+        let post = |body: &'static [u8]| Request {
+            method: "POST",
+            target,
+            authorization: Some(&posted),
+            body,
+        };
+        assert_eq!(authenticate(&keys, &post(body), now).unwrap(), READER);
+        assert!(authenticate(&keys, &post(b"{\"offer\":2}"), now).is_err());
+        assert!(authenticate(&keys, &post(b""), now).is_err());
 
         // Not signed, signed for another target, or too long ago, it fails.
         assert!(authenticate(&keys, &request(target, None), now).is_err());

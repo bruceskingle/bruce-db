@@ -199,36 +199,45 @@ everything the Owner's approval must do is done, leaving only time for the new N
 
 1. **The machine waits.** A machine with no Domain, a capture device just flashed or a second computer running the
    application, makes its system Principal's Keys in its own Key Store, as a Device does (protection.md Section 4.5),
-   advertises itself by mDNS as a bruce-db Node waiting to join (below), and shows a short code, a hash of its public keys and a fresh nonce, on its screen, or in its log or command line
-   if it has none, and as a QR code where it can. The code is not secret: it identifies the machine, as a Device's
-   does.
-2. **The Owner picks it** from those waiting, or gives its address, and checks the code it shows against the
-   machine's, by eye by default or by scanning the QR code, and chooses what the machine is to be: a full Node of the
-   Domain, a Trusted Node and Replica as every Smart Home machine is now, which is the default; a capture device; or a
-   reader of some SCs only. Who may approve depends on that: an Owner, or an Admin of the Root SC, for a full Node; an
-   Admin of each SC for a reader of it.
-3. **The Owner's application writes the Node** and a Trusted Node admits it, signed by the Owner's Device Keys, since adding a Node is the Owner's act: the Node's
-   system Principal, its Keys, its own SC naming it (Section 3.3), its record in the Domain's Nodes index, its
-   Memberships, of the Nodes SC and of what was chosen, and a sub-Block request for it (Section 2.2), which goes in the
-   joining records because giving the Node room to write is part of the Owner's approval, and because the Node, holding no IDs
-   yet, could write it only by asking a Trusted Node for one (decided with Bruce, 30 Dec 2026). Once running, a Node
-   asks for more itself, as any does. The Node is named by the Owner's statement of its name in the Public SC's
-   directory, as the founding Node is, and its record in the Domain's Nodes gives the address it was reached at. The
-   records are admitted one at a time, since the Perimeter admits one submission at a time; one which is refused part
-   way leaves what was admitted, which the Owner's application removes as cancelling does, so that the Owner never
-   sees a Node half added. The Owner's Device wraps for the Node the keys of the encrypted SCs it may read (protection.md Section 4), never another Node.
-4. **The machine is told its Domain**: the Domain's ID, the addresses of its Trusted Nodes, a hash of the Founding's
-   records and its Principal's ID. The Owner confirms on the machine too, as Bluetooth pairing does: a tap on its touch
-   screen, a press of a button on a board without one, or `y` at a server's command line (decided with Bruce, 30 Dec
-   2026). The machine accepts only the request so confirmed, on the connection whose keys gave the code the Owner
-   checked, so that a neighbour, or anyone else on the network, cannot claim a machine waiting to join, and a request
-   changed on the way fails the check of the Founding against its hash rather than sending the machine elsewhere. It
-   fetches the Founding from a Trusted Node and checks it against the hash, which is its root of trust, from which it
-   checks the rest, beginning with its own records. What it is given is the Founding's Objects at their current
-   Versions, but for the founding Node's ID marks, which change as it issues IDs and which no other Node needs; the
-   hash is SHA-256 of their submissions, each framed by its length, in the order of their IDs, so that the Owner's
-   Node and the machine work it out alike, and the Notarisations on them are checked by their signatures. The
-   machine then writes its own first ID mark, of the Indexes it allocates, so that its store opens as any Node's does.
+   advertises itself by mDNS as a bruce-db Node waiting to join (below), and waits. It shows no code yet: the code
+   covers the offer too.
+2. **The Owner picks it and offers it the Domain.** The Owner picks it from those waiting, or gives its address, and
+   chooses what it is to be: a full Node of the Domain, a Trusted Node and Replica as every Smart Home machine is now,
+   which is the default; a capture device; or a reader of some SCs only. Who may approve depends on that: an Owner, or
+   an Admin of the Root SC, for a full Node; an Admin of each SC for a reader of it. The Owner's application asks the
+   machine for its public key and a commitment to a fresh nonce, gives the Node its IDs, and sends it the **offer**: the
+   Domain's ID and name, the Owner and the Key the Owner signs with, the Node's Principal and Key IDs, the addresses of
+   the Trusted Nodes it is to fetch from and a hash of the Founding's records. The machine answers with the nonce, and
+   both show a **code** of six digits, a hash of the machine's public key, the nonce and the offer as it was sent: the
+   machine on its screen, or in its log or command line if it has none, and as a QR code where it can. The Owner checks
+   that the two match, by eye by default or by scanning the QR code. One comparison proves both ways (decided with
+   Bruce, 31 Dec 2026): the machine to the Owner, since a machine with another key shows another code, and the offer to
+   the machine, since an offer changed on the way, or sent by someone other than the Owner, gives another code. The
+   commitment, made before any offer, is what makes the code hard to forge: whoever sends an offer has fixed it before
+   learning the nonce, so cannot try offer after offer until six digits match. A nonce is revealed once; after a refusal
+   or a cancellation the machine makes a new one. Nothing is written before the codes match.
+3. **The Owner's application writes the Node** and a Trusted Node admits it, signed by the Owner's Device Keys, since
+   adding a Node is the Owner's act: the Node's system Principal, its Keys, its own SC naming it (Section 3.3), its
+   record in the Domain's Nodes index, its Memberships, of the Nodes SC and of what was chosen, and a sub-Block request
+   for it (Section 2.2), which goes in the joining records because giving the Node room to write is part of the Owner's
+   approval, and because the Node, holding no IDs yet, could write it only by asking a Trusted Node for one (decided
+   with Bruce, 30 Dec 2026). Once running, a Node asks for more itself, as any does. The Node is named by the Owner's
+   statement of its name in the Public SC's directory, as the founding Node is, and its record in the Domain's Nodes
+   gives the address it was reached at. The records are admitted one at a time, since the Perimeter admits one
+   submission at a time; one which is refused part way leaves what was admitted, which the Owner's application removes
+   as cancelling does, so that the Owner never sees a Node half added. The Owner's Device wraps for the Node the keys of
+   the encrypted SCs it may read (protection.md Section 4), never another Node.
+4. **The machine joins.** The Owner confirms on the machine too, as Bluetooth pairing does: a tap on its touch screen, a
+   press of a button on a board without one, or `y` at a server's command line (decided with Bruce, 30 Dec 2026). The
+   machine accepts only the offer whose code it showed: one withdrawn while its user read it, and another sent
+   meanwhile, is never confirmed by an answer meant for the first. Once confirmed it asks a Trusted Node for its first
+   records, again until the Owner's application has written them, since the user may confirm on the machine before the
+   Owner does on their own screen. It checks the Founding against the hash in the offer, which is its root of trust,
+   from which it checks the rest, beginning with its own records. What it is given is the Founding's Objects at their
+   current Versions, but for the founding Node's ID marks, which change as it issues IDs and which no other Node needs;
+   the hash is SHA-256 of their submissions, each framed by its length, in the order of their IDs, so that the Owner's
+   Node and the machine work it out alike, and the Notarisations on them are checked by their signatures. The machine
+   then writes its own first ID mark, of the Indexes it allocates, so that its store opens as any Node's does.
 5. **The sequencer grants the sub-Block** (Section 2.2), and the machine sees the grant, after which it may write.
 6. **The dialog closes** once the machine has begun its Full Copy (replication.md Section 5): it is a Node of the
    Domain and the rest is catching up, which the application shows with the Domain's other Nodes, its progress and
@@ -236,35 +245,41 @@ everything the Owner's approval must do is done, leaving only time for the new N
 
 The dialog shows each step as it happens and, while it waits, what it waits for, the machine, a Trusted Node or the
 sequencer, by name, since the sub-Block is granted only while the sequencer is running. It has a **Cancel** button
-throughout. Before the batch of step 3 is admitted, cancelling writes nothing, and the machine forgets the attempt and
-waits again. After it, the records cannot be taken back, so cancelling removes the Node as any Node is removed: a new
-Version of its record withdrawing its sub-Block, granted or not, and the end of its Memberships, after which the
-Perimeter admits nothing it signs (perimeters.md Section 4.1). The Owner is warned before it is done, not told
-after: the dialog says that part of the work is complete, lists what was done, and says that cancelling now deletes it,
-with a choice to go on deleting or to carry on joining; while it deletes it shows each step, as joining did. The Node
-stays in the Domain's history as one which never served. A machine which cannot be reached to be told is shut out all
-the same.
+throughout. Before the records of step 3 are admitted, cancelling writes nothing: the Owner's application tells the
+machine to forget the offer, a request only the Owner the offer named may make, signed with the Key the offer gave, and
+the machine makes a new nonce and waits again. After it, the records cannot be taken back, so cancelling removes the
+Node as any Node is removed: a new Version of its record withdrawing its sub-Block, granted or not, and the end of its
+Memberships, after which the Perimeter admits nothing it signs (perimeters.md Section 4.1). The Owner is warned before
+it is done, not told after: the dialog says that part of the work is complete, lists what was done, and says that
+cancelling now deletes it, with a choice to go on deleting or to carry on joining; while it deletes it shows each step,
+as joining did. The Node stays in the Domain's history as one which never served. A machine which cannot be reached to
+be told is shut out all the same.
 
 A Node advertises itself by DNS-SD over mDNS as the service `_bruce-db._tcp`, whatever machine it is on, a device's
 board or a computer, beside any service its platform advertises, such as Smart Home's boards' `_bruce-device._tcp`, at
 the port its HTTP server serves bruce-db on (replication.md Section 3.5). Its TXT record says `state=waiting` while it
 waits to join, with the name it would be known by, and `state=joined` with `domain=<Domain ID>` once it has, so that an
 application lists the machines waiting to join, and those of its own Domain, as they appear. Nothing in it is trusted:
-the code the Owner checks is worked out from the public keys the application is given over the connection, never from
-the TXT record. A Node MAY advertise the same facts under `_http._tcp` too, as Smart Home's boards do, which is cheap
+the code the Owner checks is worked out from the public key, the nonce and the offer exchanged over the connection,
+never from the TXT record. A Node MAY advertise the same facts under `_http._tcp` too, as Smart Home's boards do, which is cheap
 and helps only where routers between networks pass the common types alone; the household's router has passed all mDNS
 between its networks since December 2026, so nothing depends on it.
 
-The requests are HTTP, as replication's are (replication.md Section 3.5). The waiting machine answers, unsigned, since
-it has no Domain yet, `GET /bruce-db/v1/join` with its name, public key and nonce, from which the code is made;
-`/join/offer?offer=<Base64 of the offer's JSON>`, the Domain it is told, which it takes only while waiting and only
-with its own code; `/join/progress`, where it has got to, which the dialog polls: confirming, refused, being given its
-first records, copying with or without its sub-Block, or failed; and `/join/forget`, after a cancellation or a
-refusal, after which it waits again. A Trusted Node answers the new Node's `GET /bruce-db/v1/<Domain ID>/joining`,
-signed by the Key the Owner's application admitted for it, with the Founding's records and its own. A machine joins
-as a full Node or as a reader of the SCs chosen; a capture device joins as a full Node until what sets it apart is
-decided. bruce-db gives both sides, `bruce_db::joining`, and the `mdns` feature advertises and browses on a computer;
-its `chat` example, a chat in the terminal between machines on one network, is the first application to use them.
+The requests are HTTP, as replication's are (replication.md Section 3.5), on the server and port the machine serves
+bruce-db on once it has joined. A request which changes something is a POST with a body, and where it is signed, the
+signature covers the body too. The waiting machine answers, unsigned, since it has no Domain yet, `GET
+/bruce-db/v1/join` with its name, public key and the commitment to its nonce; `POST /join/offer`, the offer's JSON,
+which it takes only while waiting, or after a refusal, and answers with its nonce; `GET /join/progress`, where it has
+got to, which the dialog polls: confirming, refused, asking for its first records, copying with or without its
+sub-Block, or failed; and `POST /join/forget`, signed by the Key the offer named the Owner's, after which it makes a new
+nonce and waits again. Once it has joined it answers the same requests beside its Node's, so that the dialog sees it
+copy. A Trusted Node answers the new Node's `GET /bruce-db/v1/<Domain ID>/joining`, signed by the Key the Owner's
+application admitted for it, with the Founding's records and its own. A machine joins as a full Node or as a reader of
+the SCs chosen; a capture device joins as a full Node until what sets it apart is decided. bruce-db gives both sides,
+`bruce_db::joining`, with `joining::handle` answering a machine's requests as it waits and once it has joined, and the
+`mdns` feature advertises and browses on a computer; its `chat` example, a chat in the terminal between machines, is the
+first application to use them, with `/scan` to list the machines waiting and `/add` to add one by its number or by its
+address.
 
 A machine whose store is wiped, by reflashing with its storage erased or by restoring a backup, comes back as a new
 Node and is added again: a lost Node is replaced, never restored (Section 2.2). The application says so where it

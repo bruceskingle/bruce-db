@@ -6,31 +6,35 @@
 //! - `chat found --dir <dir> --name <your name>` founds a Domain on this machine, with you as its Owner, and a Chat SC
 //!   every Node of the Domain may read and write, then chats.
 //! - `chat join --dir <dir> --name <this machine's name>` waits to be added, advertising itself by mDNS and showing a
-//!   code; on the Owner's machine, `/add` lists the machines waiting and adds one, as domains.md Section 2.7 says.
+//!   code; on the Owner's machine, `/scan` lists the machines waiting and `/add <n>` adds one, as domains.md Section
+//!   2.7 says.
 //! - `chat run --dir <dir>` chats again, after a restart.
 //!
-//! In the chat: a line is a message; `/add` lists the machines waiting to join and `/add <n>` adds one; `/peers` lists
-//! the Nodes this one replicates with; `/quit` ends it. Run it with
+//! In the chat: a line is a message; `/scan` lists the machines waiting to join and `/add <n>` adds the one numbered n
+//! in that list, or `/add <address>[:<port>]` the one at that address, for one mDNS does not reach; `/peers` lists the
+//! Nodes this one replicates with; `/quit` ends it. Messages are shown as they arrive, by following the Messages
+//! Sequence in the Node's store ([`Node::follow`]). Run it with
 //! `cargo run --example chat --features cli,http,mdns -- found --dir /tmp/alice --name Alice`.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail, ensure};
 use bruce_db::bruce_id::BruceId;
 use bruce_db::founding::{Founding, FoundingIds, found, store_founded};
-use bruce_db::http::{HttpServer, WaitingClient, copier, fetch_joining, fetcher};
+use bruce_db::http::{HttpServer, WaitingClient, copier, fetch_joining, waiting_fetcher};
 use bruce_db::index::Index;
 use bruce_db::joining::{self, Admitted, Progress, Role, TrustedNode, Waiting};
 use bruce_db::keystore::{Argon2Costs, PassphraseKeyStore};
-use bruce_db::mdns::{Advertised, Advertiser, browse, instance_name};
-use bruce_db::node::Node;
-use bruce_db::owned;
+use bruce_db::mdns::{Advertised, Advertiser, Found, browse, instance_name};
+use bruce_db::node::{Followed, Following, Node, Pace};
 use bruce_db::perimeter::Answer;
 use bruce_db::record::{MonotonicSigner, NodeSigner, Signer, SortKey, hash_key, read, submit};
 use bruce_db::records::{
@@ -42,13 +46,32 @@ use bruce_db::storage::{FileStorage, Flow, ROOT};
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 
-/// How often a Node pulls from each peer.
-const PULL_EVERY: Duration = Duration::from_secs(2);
+/// How the chat pulls from each peer: each pull held by the peer for up to 25 seconds until there is something new,
+/// so that a message reaches the other machines within a round trip of being written, since people are watching
+/// (replication.md Section 3.5).
+const PACE: Pace = Pace {
+    wait: Duration::from_secs(25),
+    interval: Duration::ZERO,
+};
+
+/// How a joining Node pulls until its sub-Block is granted: without waiting, once a second, so that it tells the
+/// Owner's dialog after each pull how far it got.
+const JOINING_PACE: Pace = Pace {
+    wait: Duration::ZERO,
+    interval: Duration::from_secs(1),
+};
 
 /// How often a Node tends itself: grants sub-Blocks as the sequencer, asks for more, retries what it held aside.
 const TEND_EVERY: Duration = Duration::from_secs(5);
 
-/// How long `/add` listens for machines waiting to join.
+/// How long the chat's follower of the Messages Sequence waits for a message before it asks again: it is answered at
+/// once when one arrives, so this only bounds how long it waits on nothing.
+const FOLLOW_WAIT: Duration = Duration::from_secs(30);
+
+/// The port a chat serves on unless told otherwise, and the one `/add` assumes for an address given without one.
+const DEFAULT_PORT: u16 = 7171;
+
+/// How long `/scan` listens for machines waiting to join.
 const BROWSE_FOR: Duration = Duration::from_secs(3);
 
 /// How long the Owner's dialog waits for the machine at any one step before it says it is still waiting.
@@ -71,7 +94,7 @@ enum Action {
         #[arg(long)]
         name: String,
         /// The port this Node serves on.
-        #[arg(long, default_value_t = 7171)]
+        #[arg(long, default_value_t = DEFAULT_PORT)]
         port: u16,
     },
     /// Waits to be added to a Domain by its Owner, then chats.
@@ -81,7 +104,7 @@ enum Action {
         /// This machine's name, which it shows the Owner and its messages give.
         #[arg(long)]
         name: String,
-        #[arg(long, default_value_t = 7171)]
+        #[arg(long, default_value_t = DEFAULT_PORT)]
         port: u16,
     },
     /// Chats again, after a restart.
@@ -318,66 +341,156 @@ fn admitted(answer: Answer) -> anyhow::Result<()> {
     }
 }
 
-/// Lines typed, read on a thread of their own, so that the chat can show messages while it waits for one.
-fn lines() -> Receiver<String> {
-    let (send, receive) = std::sync::mpsc::channel();
+/// What the chat's main thread waits for, from the one channel it waits on: so that it wakes as soon as there is
+/// something to do, a line typed or a message arrived, and does nothing between.
+enum Event {
+    /// A line typed.
+    Typed(String),
+    /// No more lines will be typed, as at the end of a script's input.
+    Ended,
+    /// A message which arrived, as it is to be shown.
+    Message(String),
+    /// The Chat SC and its Messages Sequence, found once a joining Node's copy brought them.
+    Chat((BruceId, BruceId)),
+}
+
+/// The chat's input: the channel its main thread waits on, fed by a thread reading what is typed and one following
+/// the Messages Sequence, and the events put aside by a question, which wants only lines typed, for the main thread
+/// to take next.
+struct Input {
+    events: Receiver<Event>,
+    sender: Sender<Event>,
+    aside: RefCell<VecDeque<Event>>,
+}
+
+impl Input {
+    /// The next event, waiting for one.
+    fn next(&self) -> Event {
+        if let Some(event) = self.aside.borrow_mut().pop_front() {
+            return event;
+        }
+        self.events.recv().unwrap_or(Event::Ended)
+    }
+
+    /// The next line typed, waiting for one, showing each message which arrives meanwhile; `None` when no more lines
+    /// will be typed.
+    fn typed(&self) -> Option<String> {
+        if self.aside.borrow().iter().any(|event| matches!(event, Event::Ended)) {
+            return None;
+        }
+        loop {
+            match self.events.recv().unwrap_or(Event::Ended) {
+                Event::Typed(line) => return Some(line),
+                Event::Ended => {
+                    self.aside.borrow_mut().push_back(Event::Ended);
+                    return None;
+                }
+                Event::Message(line) => println!("{line}"),
+                chat @ Event::Chat(_) => self.aside.borrow_mut().push_back(chat),
+            }
+        }
+    }
+
+    /// A line typed already, without waiting, showing each message which arrived meanwhile.
+    fn typed_now(&self) -> Option<String> {
+        while let Ok(event) = self.events.try_recv() {
+            match event {
+                Event::Typed(line) => return Some(line),
+                Event::Message(line) => println!("{line}"),
+                other => self.aside.borrow_mut().push_back(other),
+            }
+        }
+        None
+    }
+}
+
+/// Asks a question and waits for one of the answers offered, ignoring case, and gives it in lower case. Anything typed
+/// before the question was asked, e.g. Return pressed while waiting, is thrown away, so that it cannot answer a
+/// question nobody had seen; any other answer asks again, as does a message shown meanwhile. With no more input, e.g.
+/// the end of a script's, the answer is the last offered, which is always the one that changes nothing.
+fn ask(input: &Input, question: &str, answers: &[&str]) -> anyhow::Result<String> {
+    while input.typed_now().is_some() {}
+    loop {
+        print!("{question} [{}] ", answers.join("/"));
+        std::io::stdout().flush()?;
+        let Some(line) = input.typed() else {
+            return Ok(answers.last().copied().unwrap_or_default().to_string());
+        };
+        let line = line.trim().to_lowercase();
+        if answers.contains(&line.as_str()) {
+            return Ok(line);
+        }
+    }
+}
+
+/// The chat's input, with a thread of its own reading the lines typed, so that the chat shows messages while it waits
+/// for one.
+fn lines() -> Input {
+    let (sender, events) = std::sync::mpsc::channel();
+    let typed = sender.clone();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
-            if send.send(line).is_err() {
-                break;
+            if typed.send(Event::Typed(line)).is_err() {
+                return;
             }
         }
+        let _ = typed.send(Event::Ended);
     });
-    receive
+    Input {
+        events,
+        sender,
+        aside: RefCell::new(VecDeque::new()),
+    }
 }
 
-/// Waits to be added to a Domain: advertises itself, shows its code, answers the Owner's application, asks its user to
-/// confirm the offer, then begins its store from the Trusted Node and chats, telling the Owner's dialog how far it got.
+/// Waits to be added to a Domain: advertises itself, answers the Owner's application, shows the code once it is offered
+/// a Domain and asks its user to confirm, waits for the Owner's application to write its records and fetches its first
+/// records from the Trusted Node, then begins its store and chats, telling the Owner's dialog how far it got.
 fn join_chat(dir: &Path, name: &str, port: u16) -> anyhow::Result<()> {
     let server = HttpServer::bind(&format!("0.0.0.0:{port}"))?;
     let mut keys = unlock(dir, true)?;
     let waiting = Waiting::new(name)?;
     let mut advertiser = Advertiser::new(&instance_name(name)?, port)?;
     advertiser.advertise(&Advertised::Waiting { name: name.to_string() })?;
-    println!(
-        "Waiting to join a Domain as {name}. This machine's code is {}.",
-        waiting.code()
-    );
-    println!("On the Owner's machine, type /add in the chat.");
-    let typed = lines();
+    println!("Waiting to join a Domain as {name}.");
+    println!("On the Owner's machine, type /scan in the chat, then /add with this machine's number.");
+    let input = lines();
 
     let stop = AtomicBool::new(false);
-    let offer = std::thread::scope(|scope| -> anyhow::Result<joining::Offer> {
-        scope.spawn(|| {
-            server.serve_with(
-                |request| {
-                    waiting
-                        .handle(request.method, request.target)
-                        .unwrap_or_else(|| bruce_db::transport::Response::text(503, "Not joined yet"))
-                },
-                &stop,
-            )
-        });
+    let (offer, records) = std::thread::scope(|scope| -> anyhow::Result<(joining::Offer, joining::JoiningRecords)> {
+        scope.spawn(|| server.serve_with(|request| joining::handle(Some(&waiting), None, request), &stop));
         let answer = loop {
             match waiting.pending() {
-                Ok(Some(offer)) => {
+                Ok(Some((offer, code))) => {
                     println!();
                     println!(
                         "{} offers to add this machine to {} as a Node.",
                         offer.owner_name,
                         offer.domain_name.as_deref().unwrap_or("their Domain")
                     );
-                    println!("Check that their screen shows this machine's code, {}.", waiting.code());
-                    print!("Join? [y/n] ");
-                    std::io::stdout().flush()?;
-                    let yes = typed
-                        .recv()
-                        .map(|line| line.trim().eq_ignore_ascii_case("y"))
-                        .unwrap_or(false);
-                    match waiting.confirm(yes)? {
-                        Some(offer) => break Ok(offer),
-                        None => println!("Refused. Waiting again; the code is {}.", waiting.code()),
+                    println!("The code is {code}: check that the Owner's screen shows the same.");
+                    let yes = ask(&input, "Join?", &["y", "n"])? == "y";
+                    let offer = match waiting.confirm(&code, yes) {
+                        Ok(Some(offer)) => offer,
+                        Ok(None) => {
+                            println!("Refused. Waiting again.");
+                            continue;
+                        }
+                        Err(_) => {
+                            println!("The Owner withdrew that offer. Waiting again.");
+                            continue;
+                        }
+                    };
+                    let Some(trusted) = offer.trusted.first() else {
+                        break Err(anyhow!("The offer names no Trusted Node"));
+                    };
+                    println!("Fetching the Domain's first records from {}...", trusted.url);
+                    let signer = waiting.signer(offer.key);
+                    match waiting.wait_for_records(|| fetch_joining(&trusted.url, offer.domain, &signer, now)) {
+                        Ok(Some(records)) => break Ok((offer, records)),
+                        Ok(None) => println!("The Owner cancelled. Waiting again."),
+                        Err(error) => break Err(error),
                     }
                 }
                 Ok(None) => std::thread::sleep(Duration::from_millis(200)),
@@ -391,13 +504,11 @@ fn join_chat(dir: &Path, name: &str, port: u16) -> anyhow::Result<()> {
     // The waiting machine's server gives way to the Node's, on the same port, which answers the Owner's dialog too.
     drop(server);
 
-    // Joining: the Key, under the ID the Owner gave it, its first records, from the Trusted Node, and the store.
+    // Joining: the Key, under the ID the Owner gave it, and the store, begun from the first records.
     let result = (|| -> anyhow::Result<Settings> {
         keys.add(offer.key, offer.node, None, waiting.seed())?;
         let trusted = offer.trusted.first().context("The offer names no Trusted Node")?;
         let signer = MonotonicSigner::new(keys.signer(&offer.key)?);
-        println!("Fetching the Domain's first records from {}...", trusted.url);
-        let records = fetch_joining(&trusted.url, offer.domain, &signer, now)?;
         let storage = FileStorage::open(&dir.join(ROOT), &offer.domain)?;
         joining::begin(&storage, &offer, &trusted.node, &records, &signer)?;
         Ok(Settings {
@@ -423,7 +534,7 @@ fn join_chat(dir: &Path, name: &str, port: u16) -> anyhow::Result<()> {
     settings.save(dir)?;
     drop(advertiser);
     println!("Joined. Copying the Domain...");
-    chat(dir, settings, &keys, Some(&waiting), typed)
+    chat(dir, settings, &keys, Some(&waiting), input)
 }
 
 /// The Chat SC and its Messages Sequence, by reading the Domain's SCs for one named Chat and its Sequences index.
@@ -475,15 +586,15 @@ fn chat_ids(node: &Node) -> anyhow::Result<Option<(BruceId, BruceId)>> {
     Ok(None)
 }
 
-/// Chats: serves this Node, tends it, pulls from each peer, shows each message once, and writes each line typed.
-/// Lines typed come from the reader given, the one thread which reads them, so that none is lost between joining and
-/// chatting.
+/// Chats: serves this Node, tends it, pulls from each peer, shows each message once, as it arrives, and writes each
+/// line typed. Lines typed come from the input given, whose one thread reads them, so that none is lost between
+/// joining and chatting.
 fn chat(
     dir: &Path,
     mut settings: Settings,
     keys: &PassphraseKeyStore,
     waiting: Option<&Waiting>,
-    typed: Receiver<String>,
+    input: Input,
 ) -> anyhow::Result<()> {
     let storage = FileStorage::open(&dir.join(ROOT), &settings.domain)?;
     let signer = MonotonicSigner::new(keys.signer(&settings.key)?);
@@ -497,48 +608,35 @@ fn chat(
     let peers = Mutex::new(settings.peers.clone());
     let stop = AtomicBool::new(false);
     println!(
-        "Chatting as {} on port {}. Type a message, /add, /peers or /quit.",
+        "Chatting as {} on port {}. Type a message, /scan, /add <n or address>, /peers or /quit.",
         settings.name, settings.port
     );
 
     std::thread::scope(|scope| -> anyhow::Result<()> {
-        scope.spawn(|| {
-            server.serve_with(
-                |request| {
-                    if let Some(waiting) = waiting
-                        && let Some(answer) = waiting.handle(request.method, request.target)
-                    {
-                        return answer;
-                    }
-                    match node.now() {
-                        Ok(now) => node.handle(request, now),
-                        Err(error) => bruce_db::transport::Response::text(500, format!("{error:#}")),
-                    }
-                },
-                &stop,
-            )
-        });
+        scope.spawn(|| server.serve_with(|request| joining::handle(waiting, Some(&node), request), &stop));
         scope.spawn(|| node.run(TEND_EVERY, &stop));
         scope.spawn(|| pull_loop(&node, &signer, &settings.domain, &peers, waiting, &stop));
+        let (known, sender) = (settings.chat, input.sender.clone());
+        let node = &node;
+        scope.spawn(move || follow_messages(node, known, &sender));
 
-        let mut shown = HashSet::new();
         let mut ids = settings.chat;
-        let result = loop {
-            if ids.is_none()
-                && let Some(found) = chat_ids(&node)?
-            {
-                settings.chat = Some(found);
-                settings.peers = peers.lock().map_err(|_| anyhow!("poisoned"))?.clone();
-                settings.save(dir)?;
-                ids = Some(found);
-            }
-            if let Some((_, messages)) = ids {
-                show_new(&node, &messages, &mut shown)?;
-            }
-            let line = match typed.recv_timeout(Duration::from_millis(500)) {
-                Ok(line) => line,
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => break Ok(()),
+        let mut scanned: Vec<Found> = Vec::new();
+        let result: anyhow::Result<()> = loop {
+            let line = match input.next() {
+                Event::Typed(line) => line,
+                Event::Ended => break Ok(()),
+                Event::Message(line) => {
+                    println!("{line}");
+                    continue;
+                }
+                Event::Chat(found) => {
+                    settings.chat = Some(found);
+                    settings.peers = peers.lock().map_err(|_| anyhow!("poisoned"))?.clone();
+                    settings.save(dir)?;
+                    ids = Some(found);
+                    continue;
+                }
             };
             let line = line.trim();
             if line.is_empty() {
@@ -550,12 +648,38 @@ fn chat(
                 for peer in peers.lock().map_err(|_| anyhow!("poisoned"))?.iter() {
                     println!("  {} at {}", peer.node, peer.url);
                 }
+            } else if line == "/scan" {
+                match scan() {
+                    Ok(found) => scanned = found,
+                    Err(error) => println!("Unable to scan: {error:#}"),
+                }
             } else if let Some(rest) = line.strip_prefix("/add") {
-                if let Err(error) = add(&node, &settings, keys, rest.trim(), &typed, &peers, dir) {
-                    println!("Adding failed: {error:#}");
+                let rest = rest.trim();
+                let chosen = match rest.parse::<usize>() {
+                    Ok(n) => scanned.get(n.wrapping_sub(1)).cloned(),
+                    Err(_) if rest.is_empty() => None,
+                    Err(_) => match at_address(rest) {
+                        Ok(found) => Some(found),
+                        Err(error) => {
+                            println!("{error:#}");
+                            continue;
+                        }
+                    },
+                };
+                match chosen {
+                    Some(found) => {
+                        if let Err(error) = add(node, &settings, keys, &found, &input, &peers, dir) {
+                            println!("Adding failed: {error:#}");
+                        }
+                    }
+                    None if scanned.is_empty() => println!(
+                        "Type /scan to find the machines waiting to join, then /add <number> to add one; or /add \
+                         <address>[:<port>] for one /scan does not find."
+                    ),
+                    None => println!("Type /add with a number from the last /scan's list, or /scan to scan again."),
                 }
             } else if let Some((sc, messages)) = ids {
-                if let Err(error) = say(&node, &signer, &settings.name, &settings.node, sc, messages, line) {
+                if let Err(error) = say(node, &signer, &settings.name, &settings.node, sc, messages, line) {
                     println!("Not sent: {error:#}");
                 }
             } else {
@@ -563,57 +687,91 @@ fn chat(
             }
         };
         stop.store(true, Ordering::Relaxed);
-        result
+        // The Node answers the pulls it holds and takes no more of its own pulls' records, so that the chat ends at
+        // once, without waiting for the pulls its peers hold, which may be up to [`PACE`]'s wait.
+        if let Err(error) = node.close() {
+            eprintln!("chat: Unable to close the Node: {error:#}");
+        }
+        if let Err(error) = &result {
+            eprintln!("chat: {error:#}");
+            std::process::exit(1);
+        }
+        std::process::exit(0)
     })
 }
 
-/// Pulls from each peer every [`PULL_EVERY`], with a Full Copy first where the Node has no Cursor of it, telling the
-/// Owner's dialog, while this Node joins, how far it got.
+/// Pulls from each peer on a thread of its own, at the chat's [`PACE`], starting a thread for each peer as it is added,
+/// until `stop` is set.
 fn pull_loop(
     node: &Node,
-    signer: &dyn Signer,
+    signer: &(dyn Signer + Sync),
     domain: &BruceId,
     peers: &Mutex<Vec<TrustedNode>>,
     waiting: Option<&Waiting>,
     stop: &AtomicBool,
 ) {
-    let mut failing = HashSet::new();
-    while !stop.load(Ordering::Relaxed) {
-        let started = Instant::now();
-        let list = peers.lock().map(|peers| peers.clone()).unwrap_or_default();
-        for peer in list {
-            let result = now().and_then(|now| {
-                node.replicate(
-                    &peer.node,
-                    fetcher(&peer.url, *domain, signer, 1000, now_fn),
-                    copier(&peer.url, *domain, signer, 1000, now_fn),
-                    now,
-                )
-            });
-            match result {
-                Ok(received) => {
-                    if failing.remove(&peer.node) {
-                        eprintln!("(reaching {} again)", peer.url);
-                    }
-                    if let Some(waiting) = waiting {
-                        let granted = owned::grants(node.storage(), node.perimeter().domain().sub_blocks())
-                            .map(|grants| !owned::of_node(&owned::held(&grants), node.perimeter().node()).is_empty())
-                            .unwrap_or(false);
-                        let _ = waiting.set_progress(Progress::Copying {
-                            stored: received.stored,
-                            granted,
-                        });
-                    }
+    std::thread::scope(|scope| {
+        let mut pulling = HashSet::new();
+        while !stop.load(Ordering::Relaxed) {
+            let list = peers.lock().map(|peers| peers.clone()).unwrap_or_default();
+            for peer in list {
+                if pulling.insert(peer.node) {
+                    scope.spawn(move || pull_peer(node, signer, domain, peer, waiting, stop));
                 }
-                Err(error) => {
-                    if failing.insert(peer.node) {
-                        eprintln!("(unable to pull from {}: {error:#})", peer.url);
-                    }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    });
+}
+
+/// Pulls from one peer until `stop` is set, with a Full Copy first where the Node has no Cursor of it, and while this
+/// Node joins, without waiting, telling the Owner's dialog how far it got after each pull, until its sub-Block is
+/// granted; then at the chat's [`PACE`], each pull held by the peer until there is something new.
+fn pull_peer(
+    node: &Node,
+    signer: &(dyn Signer + Sync),
+    domain: &BruceId,
+    peer: TrustedNode,
+    waiting: Option<&Waiting>,
+    stop: &AtomicBool,
+) {
+    let mut failing = false;
+    let mut still_joining = waiting.is_some();
+    while !stop.load(Ordering::Relaxed) {
+        let pace = if still_joining { JOINING_PACE } else { PACE };
+        let started = Instant::now();
+        let result = now().and_then(|now| {
+            node.replicate(
+                &peer.node,
+                waiting_fetcher(&peer.url, *domain, signer, 1000, pace.wait, now_fn),
+                copier(&peer.url, *domain, signer, 1000, now_fn),
+                now,
+            )
+        });
+        match &result {
+            Ok(received) => {
+                if failing {
+                    failing = false;
+                    eprintln!("(reaching {} again)", peer.url);
+                }
+                if let Some(waiting) = waiting.filter(|_| still_joining)
+                    && let Ok(progress) = joining::copying(node, received.stored)
+                {
+                    still_joining = !matches!(progress, Progress::Copying { granted: true, .. });
+                    let _ = waiting.set_progress(progress);
+                }
+            }
+            Err(error) => {
+                if !failing && !node.is_closed() {
+                    failing = true;
+                    eprintln!("(unable to pull from {}: {error:#})", peer.url);
                 }
             }
         }
-        while !stop.load(Ordering::Relaxed) && started.elapsed() < PULL_EVERY {
-            std::thread::sleep(Duration::from_millis(100));
+        let pause = pace.next(started.elapsed(), &result);
+        let resume = Instant::now() + pause;
+        while !stop.load(Ordering::Relaxed) && Instant::now() < resume {
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 }
@@ -622,26 +780,152 @@ fn now_fn() -> anyhow::Result<Time> {
     now()
 }
 
-/// Shows the messages the store holds which have not been shown, in their order.
-fn show_new(node: &Node, messages: &BruceId, shown: &mut HashSet<BruceId>) -> anyhow::Result<()> {
+/// Follows the Messages Sequence in the Node's store, once the chat's SC is known, and sends each message as it
+/// arrives, once, to the chat's main thread: first those the store holds, then each one which arrives, held by
+/// [`Node::follow`] until one does, so that nothing is read again and nothing waits for a poll. A joining Node first
+/// waits for its copy to bring the chat, and says so when it has.
+fn follow_messages(node: &Node, known: Option<(BruceId, BruceId)>, sender: &Sender<Event>) {
+    let report = |error: anyhow::Error| eprintln!("(unable to show messages: {error:#})");
+    // Taken before the store is read, so that nothing which arrives meanwhile is missed.
+    let mut cursor = match node.following_from_now() {
+        Ok(cursor) => cursor,
+        Err(error) => return report(error),
+    };
+    let mut ids = known;
+    while ids.is_none() {
+        if node.is_closed() {
+            return;
+        }
+        let seen = node.storage().grown().times();
+        match chat_ids(node) {
+            Ok(Some(found)) => {
+                ids = Some(found);
+                if sender.send(Event::Chat(found)).is_err() {
+                    return;
+                }
+            }
+            Ok(None) => node.storage().grown().wait(seen, Duration::from_secs(1)),
+            Err(error) => return report(error),
+        }
+    }
+    let Some((_, messages)) = ids else { return };
+    let mut shown = HashSet::new();
+    let send = |items: Vec<bruce_db::records::Item>, shown: &mut HashSet<BruceId>| {
+        items
+            .iter()
+            .filter(|item| *item.value().id() != messages && shown.insert(*item.value().id()))
+            .filter_map(message_line)
+            .all(|line| sender.send(Event::Message(line)).is_ok())
+    };
+    let mut failing = false;
+    loop {
+        if !send(stored_messages(node, &messages).unwrap_or_default(), &mut shown) {
+            return;
+        }
+        loop {
+            if node.is_closed() {
+                return;
+            }
+            match node.follow(&Following::Sequence(messages), &cursor, 256, FOLLOW_WAIT) {
+                Ok(Followed::Records { records, cursor: next }) => {
+                    failing = false;
+                    cursor = next;
+                    if !send(records, &mut shown) {
+                        return;
+                    }
+                }
+                // The Journal no longer reaches the Cursor: read the Sequence again, from a Cursor taken first.
+                Ok(Followed::TooFarBehind) => match node.following_from_now() {
+                    Ok(now) => {
+                        cursor = now;
+                        break;
+                    }
+                    Err(error) => return report(error),
+                },
+                Err(error) => {
+                    if !failing {
+                        failing = true;
+                        report(error);
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+        }
+    }
+}
+
+/// Every record of the Messages Sequence the store holds, in its order.
+fn stored_messages(node: &Node, messages: &BruceId) -> anyhow::Result<Vec<bruce_db::records::Item>> {
     let storage = node.storage();
+    let mut items = Vec::new();
     storage.query(
         &hash_key(storage.domain(), "data", messages),
         "".."\u{10FFFF}",
         &mut |item| {
-            let id = *item.value().id();
-            if id != *messages
-                && shown.insert(id)
-                && let Ok(Record::Object(object)) = read::<Record>(item.value().submission())
-                && let Ok(message) = serde_json::from_str::<Message>(object.payload())
-            {
-                let at = object.signed_at().to_string();
-                let at = at.get(11..19).unwrap_or(&at);
-                println!("[{at}] {}: {}", message.name, message.text);
-            }
+            items.push(item);
             Ok(Flow::Continue)
         },
-    )
+    )?;
+    Ok(items)
+}
+
+/// A message, as the chat shows it: the time it was written, who by, and what, or `None` for a record which is not
+/// one.
+fn message_line(item: &bruce_db::records::Item) -> Option<String> {
+    let Ok(Record::Object(object)) = read::<Record>(item.value().submission()) else {
+        return None;
+    };
+    let message = serde_json::from_str::<Message>(object.payload()).ok()?;
+    let at = object.signed_at().to_string();
+    let at = at.get(11..19).unwrap_or(&at).to_string();
+    Some(format!("[{at}] {}: {}", message.name, message.text))
+}
+
+/// A machine waiting to join at the address given, for one which mDNS does not reach, as on another network: an IP
+/// address or a host name, with a port after a colon, or [`DEFAULT_PORT`]; an IPv6 address with a port in brackets,
+/// `[::1]:7171`. Its name is learnt when it is asked for its code.
+fn at_address(text: &str) -> anyhow::Result<Found> {
+    let authority = if let Ok(address) = text.parse::<std::net::SocketAddr>() {
+        address.to_string()
+    } else if let Ok(ip) = text.parse::<std::net::IpAddr>() {
+        std::net::SocketAddr::new(ip, DEFAULT_PORT).to_string()
+    } else {
+        ensure!(
+            !text.is_empty() && !text.contains(['/', '?', '#', '@', ' ', '[', ']']),
+            "{text} is not an address; /add takes the number of a machine from /scan, or an address with an \
+             optional :port"
+        );
+        match text.rsplit_once(':') {
+            Some((host, port)) => {
+                let port: u16 = port.parse().with_context(|| format!("{port} is not a port"))?;
+                format!("{host}:{port}")
+            }
+            None => format!("{text}:{DEFAULT_PORT}"),
+        }
+    };
+    Ok(Found {
+        instance: text.to_string(),
+        name: text.to_string(),
+        domain: None,
+        url: format!("http://{authority}"),
+    })
+}
+
+/// The machines waiting to join on the local network, listed with the numbers `/add` takes.
+fn scan() -> anyhow::Result<Vec<Found>> {
+    let waiting: Vec<Found> = browse(BROWSE_FOR)?
+        .into_iter()
+        .filter(|found| found.is_waiting())
+        .collect();
+    if waiting.is_empty() {
+        println!("No machine is waiting to join.");
+    } else {
+        for (n, found) in waiting.iter().enumerate() {
+            println!("  {}: {} at {}", n + 1, found.name, found.url);
+        }
+        println!("Type /add <number> to add one.");
+    }
+    Ok(waiting)
 }
 
 /// Writes a message, as this machine's Node, in the Messages Sequence.
@@ -680,55 +964,49 @@ fn say(
     )
 }
 
-/// The Owner's dialog for adding a machine (domains.md Section 2.7): lists the machines waiting, or adds the one
-/// chosen, step by step, each step shown as it happens; `c` cancels at any step, with a warning, once anything was
-/// written, of what cancelling deletes.
+/// The Owner's dialog for adding a machine found by `/scan` (domains.md Section 2.7), step by step, each step shown as
+/// it happens; `c` cancels at any step, with a warning, once anything was written, of what cancelling deletes.
 fn add(
     node: &Node,
     settings: &Settings,
     keys: &PassphraseKeyStore,
-    choice: &str,
-    typed: &Receiver<String>,
+    found: &Found,
+    input: &Input,
     peers: &Mutex<Vec<TrustedNode>>,
     dir: &Path,
 ) -> anyhow::Result<()> {
     let Some((owner, owner_key)) = settings.owner else {
         bail!("only an Owner may add a machine, and this machine holds no Owner's Key");
     };
-    let waiting: Vec<_> = browse(BROWSE_FOR)?
-        .into_iter()
-        .filter(|found| found.is_waiting())
-        .collect();
-    if choice.is_empty() {
-        if waiting.is_empty() {
-            println!("No machine is waiting to join.");
-        }
-        for (n, found) in waiting.iter().enumerate() {
-            println!("  {}: {} at {}", n + 1, found.name, found.url);
-        }
-        println!("Type /add <number> to add one.");
-        return Ok(());
-    }
-    let n: usize = choice.parse().context("/add takes the number of a machine waiting")?;
-    let found = waiting
-        .get(n.wrapping_sub(1))
-        .context("No machine has that number; type /add to list them")?;
-
     let client = WaitingClient::new(&found.url);
-    let hello = client.hello()?;
-    let code = hello.code();
-    println!("Adding {} as a full Node of this Domain.", hello.name);
+    let hello = client
+        .hello()
+        .context("The machine does not answer; type /scan to see whether it is still waiting")?;
+    let owner_signer = keys.signer(&owner_key)?;
+    let mut admitted = Admitted::new(node)?;
+    let my_url = format!("http://{}:{}", local_address(&found.url)?, settings.port);
+    let offer = joining::offer(
+        node,
+        &admitted,
+        &owner,
+        &settings.name,
+        &owner_signer,
+        vec![TrustedNode {
+            node: settings.node,
+            url: my_url,
+        }],
+    )?;
+    println!("Offering {} this Domain, as a full Node...", hello.name);
+    let code = client.offer(&hello, &offer)?;
     println!("Check that {} shows the code {code}.", hello.name);
-    print!("Does it? [y/n] ");
-    std::io::stdout().flush()?;
-    if !typed.recv()?.trim().eq_ignore_ascii_case("y") {
+    if ask(input, "Does it?", &["y", "n"])? != "y" {
         println!("Not added.");
+        let _ = client.forget(&owner_signer, node.now()?);
         return Ok(());
     }
 
-    let owner_signer = keys.signer(&owner_key)?;
     println!("Writing {}'s records...", hello.name);
-    let admitted = match joining::admit(
+    if let Err(error) = joining::admit(
         node,
         &owner,
         &owner_signer,
@@ -736,39 +1014,23 @@ fn add(
         &found.url,
         &Role::Full,
         node.now()?,
+        &mut admitted,
     ) {
-        Ok(admitted) => admitted,
-        Err(error) => {
-            if let Some(partial) = error.downcast_ref::<joining::AdmitError>() {
-                println!("Adding stopped part way; removing what was written.");
-                joining::remove(node, &owner, &owner_signer, &partial.admitted, node.now()?)?;
-            }
-            return Err(error);
+        if admitted.anything() {
+            println!("Adding stopped part way; removing what was written.");
+            joining::remove(node, &owner, &owner_signer, &admitted, node.now()?)?;
         }
-    };
-    let my_url = format!("http://{}:{}", local_address(&found.url)?, settings.port);
-    let offer = joining::offer(
-        node,
-        &admitted,
-        &settings.name,
-        &code,
-        vec![TrustedNode {
-            node: settings.node,
-            url: my_url,
-        }],
-    )?;
-    println!(
-        "Telling {} its Domain. Confirm on {}; type c here to cancel.",
-        hello.name, hello.name
-    );
-    client.offer(&offer)?;
+        let _ = client.forget(&owner_signer, node.now()?);
+        return Err(error);
+    }
+    println!("Confirm on {}; type c here to cancel.", hello.name);
 
     let mut last = None;
     let mut since = Instant::now();
     loop {
-        if let Ok(line) = typed.try_recv()
+        if let Some(line) = input.typed_now()
             && line.trim().eq_ignore_ascii_case("c")
-            && cancel(node, &owner, &owner_signer, &admitted, &client, typed)?
+            && cancel(node, &owner, &owner_signer, &admitted, &client, input)?
         {
             return Ok(());
         }
@@ -796,14 +1058,14 @@ fn add(
                 Some(Progress::Refused) => {
                     println!("{} refused. Removing what was written.", hello.name);
                     joining::remove(node, &owner, &owner_signer, &admitted, node.now()?)?;
-                    let _ = client.forget();
+                    let _ = client.forget(&owner_signer, node.now()?);
                     return Ok(());
                 }
                 Some(Progress::Failed { reason }) => {
                     println!("{} could not join: {reason}", hello.name);
                     println!("Removing what was written.");
                     joining::remove(node, &owner, &owner_signer, &admitted, node.now()?)?;
-                    let _ = client.forget();
+                    let _ = client.forget(&owner_signer, node.now()?);
                     return Ok(());
                 }
                 Some(Progress::Waiting) | None => {}
@@ -826,13 +1088,12 @@ fn cancel(
     owner_signer: &dyn Signer,
     admitted: &Admitted,
     client: &WaitingClient,
-    typed: &Receiver<String>,
+    input: &Input,
 ) -> anyhow::Result<bool> {
     if admitted.anything() {
         println!("Part of the work is done: {}.", admitted.done().join(", "));
-        print!("Cancelling now deletes it. Delete it, or carry on joining? [d = delete / j = carry on joining] ");
-        std::io::stdout().flush()?;
-        if !typed.recv()?.trim().eq_ignore_ascii_case("d") {
+        println!("Cancelling now deletes it: d deletes it, j carries on joining.");
+        if ask(input, "Delete it, or carry on joining?", &["d", "j"])? != "d" {
             println!("Carrying on; type c to cancel.");
             return Ok(false);
         }
@@ -840,18 +1101,19 @@ fn cancel(
         joining::remove(node, owner, owner_signer, admitted, node.now()?)?;
         println!("Deleted.");
     }
-    let _ = client.forget();
+    let _ = client.forget(owner_signer, node.now()?);
     Ok(true)
 }
 
 /// This machine's address on the network the machine at `url` is on, which it gives as the Trusted Node to fetch from.
 fn local_address(url: &str) -> anyhow::Result<std::net::IpAddr> {
-    let host = url
-        .trim_start_matches("http://")
-        .split(['/', ':'])
-        .next()
-        .context("The machine's address has no host")?;
-    let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
+    let authority = url.trim_start_matches("http://");
+    let host = match authority.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next(),
+        None => authority.split(['/', ':']).next(),
+    }
+    .context("The machine's address has no host")?;
+    let socket = std::net::UdpSocket::bind(if host.contains(':') { "[::]:0" } else { "0.0.0.0:0" })?;
     socket.connect((host, 9))?;
     Ok(socket.local_addr()?.ip())
 }

@@ -33,7 +33,7 @@ use crate::record::{index_text, read, tie_break};
 use crate::records::{Descriptor, ExceptionKind, Item, Object, Record, SequenceType};
 
 mod feed;
-pub use feed::{Change, Cursor, Feed, HeldAside};
+pub use feed::{Change, Cursor, Feed, Grown, HeldAside};
 
 /// The version of this layout, in `format.json`: 3, the first of the new design, after the earlier design's 1 and 2.
 pub const LAYOUT: u32 = 3;
@@ -381,6 +381,8 @@ pub struct FileStorage {
     clock: Clock,
     sync_each_put: std::sync::atomic::AtomicBool,
     inner: Mutex<Inner>,
+    /// Raised each time the Journal grows, for readers' requests held until there is something to serve.
+    grown: feed::Grown,
 }
 
 impl FileStorage {
@@ -440,6 +442,7 @@ impl FileStorage {
             dir,
             clock,
             sync_each_put: std::sync::atomic::AtomicBool::new(true),
+            grown: feed::Grown::default(),
             inner: Mutex::new(Inner {
                 state,
                 pending: BTreeMap::new(),
@@ -672,6 +675,7 @@ impl FileStorage {
         file.sync_data()?;
         inner.state.next = n + 1;
         inner.batch = None;
+        self.grown.raise();
         Ok(())
     }
 
@@ -963,6 +967,10 @@ impl FileStorage {
             file.sync_data()?;
         }
         inner.state.next = n + 1;
+        // A batch's lines are served once it commits, which raises it then.
+        if !batched {
+            self.grown.raise();
+        }
         let before = inner.pending.insert(
             keys.clone(),
             Pending {
@@ -994,6 +1002,12 @@ impl FileStorage {
             inner.hour = Some((hour.clone(), file));
         }
         Ok(hour)
+    }
+
+    /// The signal raised each time the Journal grows, on which a Node holds a reader's request for changes until there
+    /// is something to serve it (replication.md Section 3.5).
+    pub fn grown(&self) -> &feed::Grown {
+        &self.grown
     }
 
     /// The Domain whose store this is.

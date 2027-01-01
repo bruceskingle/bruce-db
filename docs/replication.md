@@ -24,13 +24,14 @@ several writers; "NodeID" below means that ID.
 
 ## 2. Principles
 
-Six properties hold throughout, each for a reason given where it bites:
+Seven properties hold throughout, each for a reason given where it bites:
 
-1. **Pull, never push.** A Node receives records by asking a peer for what follows its Cursor. Nothing is sent to a
-   Node which did not ask, so a Node which is asleep, offline or behind a home router loses nothing and holds up
-   nobody. A notification that something has changed MAY be pushed, as a hint to pull sooner, never as the data. The
-   one exception is a cloud store, which cannot ask: the Domain's Nodes write to it through its API, each as a writer
-   of its own Lanes (Section 7.1).
+1. **Pull, never push.** A Node receives records by asking a peer for what follows its Cursor. Nothing is sent to a Node
+   which did not ask, so a Node which is asleep, offline or behind a home router loses nothing and holds up nobody. A
+   reader MAY ask a Node to hold its pull until there is something new (Section 3.6), which is still a pull: the Node
+   answers a request, and sends nothing unasked. A notification that something has changed MAY be pushed, as a hint to
+   pull sooner, never as the data. The one exception is a cloud store, which cannot ask: the Domain's Nodes write to it
+   through its API, each as a writer of its own Lanes (Section 7.1).
 2. **The server keeps no state about its readers.** Every request carries all that is needed to answer it, its Cursor;
    a Node never remembers who pulls from it, how far they have got, nor waits for them, for example to compact only
    what every reader has read. That works for a handful of Nodes and ties them together; this does not.
@@ -45,6 +46,14 @@ Six properties hold throughout, each for a reason given where it bites:
    reads the same feed a peer Node replicates from, with the same Cursor.
 6. **The same contract on every backend.** A file store and a store in DynamoDB serve the same feed by the same rules,
    so that a Node replicates with either without knowing which it is.
+7. **Nodes reach each other directly, on a protected network.** This is a prerequisite of replication, which bruce-db
+   assumes and does not provide (Bruce, 31 Dec 2026): two Nodes replicate only where each can open a connection to the
+   other at its real address, with no address translation between them, and where the network between them is protected,
+   a household's own network or a VPN joining two sites' networks, such as an IPsec tunnel. bruce-db does not traverse
+   NAT, relay through a third party, or encrypt the transport: its requests are signed, which proves who asks (Section
+   3.5), and that is all. A Node is reached at the address in its Node record, and an application adding a Node gives
+   the address at which the Node joining reaches it. Replicating over the open internet, through NAT and with the
+   transport protected by bruce-db, is a separate topic (Section 10).
 
 ## 3. One writer: the Journal and its feed
 
@@ -110,24 +119,64 @@ case Section 4 makes common.
 
 ### 3.5. Over HTTP
 
-A Node serves its feed at `GET /bruce-db/v1/<Domain ID>/changes?generation=<g>&after=<n>&limit=<l>`, answering a page
-as JSON, or that the Cursor is too far behind, and a reader proves which Principal it is by signing each request: the
-header `Authorization: BruceDB key="<Key ID>", time="<signing time>", signature="<Base64>"` carries its Key's
-signature over the method, the target as sent and the time. The Node verifies it against the Keys it holds, a current
-signing Key of a Principal the Domain knows, and refuses one signed further from its own time, before or after, than
-the margin its Notary allows a signing time, 60 seconds (perimeters.md Section 4.1, check 5), so that it keeps nothing
-about its readers (Section 2, principle 2) and a request copied off the network is soon worthless; within the margin a
-copy is answered with what its copier has already seen. The signature authenticates and does not hide: an encrypted SC's payloads stay encrypted, an unencrypted SC's
+A Node serves its feed at `GET /bruce-db/v1/<Domain ID>/changes?generation=<g>&after=<n>&limit=<l>&wait=<s>`, answering
+a page as JSON, or that the Cursor is too far behind, or `503` with `Retry-After` to come back later (Section 3.6),
+`wait` being how many seconds the reader asks the Node to hold the request when it has nothing new, none if it is left
+out; and a reader proves which Principal it is by signing each request: the header `Authorization: BruceDB key="<Key
+ID>", time="<signing time>", signature="<Base64>"` carries its Key's signature over the method, the target as sent and
+the time. The Node verifies it against the Keys it holds, a current signing Key of a Principal the Domain knows, and
+refuses one signed further from its own time, before or after, than the margin its Notary allows a signing time, 60
+seconds (perimeters.md Section 4.1, check 5), so that it keeps nothing about its readers (Section 2, principle 2) and a
+request copied off the network is soon worthless; within the margin a copy is answered with what its copier has already
+seen. The signature authenticates and does not hide: an encrypted SC's payloads stay encrypted, an unencrypted SC's
 travel as they are, which on a household's own network is the case today. A page is at most 1,024 records, 256 unless
 the reader asks otherwise, and is never cut within a batch. The Node holds to that largest page itself, however it is
-asked, over HTTP or by a host's own transport, so that it protects itself whatever its readers do (Section 10, a
-Node's load).
+asked, over HTTP or by a host's own transport, so that it protects itself whatever its readers do (Section 10, a Node's
+load).
+
+A request which changes something, such as joining's (domains.md Section 2.7), is a POST with a body, and its
+signature covers the SHA-256 of its body too, on a line of its own after the time, so that the body cannot be changed on
+the way either; a GET has no body, and its signature is as it was.
 
 bruce-db gives the request, its signing and checking, and the answer independent of any HTTP library
 (`bruce_db::transport`, `Node::handle`), so that a device's firmware serves them with its own HTTP server; on a computer
 the `http` feature serves and fetches them.
 
-### 3.6. A household
+### 3.6. Holding a request until there is something new
+
+How soon a record reaches a reader is the reader's choice, made by its application, which knows what its people are
+doing; bruce-db does not guess it from the traffic. A reader's **pace** is two durations:
+
+- **`wait`**: how long it asks the Node to hold a pull when it has nothing new, a long poll, at most 30 seconds. A chat,
+  whose people watch both windows, waits 25 seconds; a store of readings, which nobody watches arrive, waits none, and
+  polls.
+- **`interval`**: the shortest time between the starts of two pulls, so that records which arrive one at a time are
+  taken together. The chat's is none; a store of readings might take 30 or 60 seconds.
+
+A pull which brings a page cut at its limit is followed at once, whatever the pace, so that a stream of many records a
+second crosses in full pages, at no cost for each record; when records flow, a held pull finds them at once and is
+answered at once, so holding costs nothing then, and when nothing flows the pull waits, and is answered within a round
+trip of the next record being stored. A held pull is woken by the Node's store when its Journal grows, and goes on
+waiting if what arrived is nothing it may be served (Section 3.3), whose numbers still move it on as they move a Cursor.
+
+A Node decides, within its own limits, whether to hold a pull at all, as a server decides how many connections it
+keeps open. It holds at most so many at once, sixteen on a computer by default, and none on a device whose HTTP server
+answers one request at a time, where one held would hold up every other; a pull it does not hold it answers at once,
+as a poll. To make room for another, it answers the pull it has held longest "come back later", with when: over HTTP
+`503` with `Retry-After`, in seconds, _recommended_ five. Answering it, rather than closing its connection, keeps the
+answer honest, nothing new yet, with the reader's Cursor where it was; and saying when stops the reader coming straight
+back and pushing out another, so that the Node does not cycle through its readers. A Node with more requests under way
+than it takes, 32 on a computer, answers a new one the same way before it starts, and a Node which is closing answers
+every pull it holds so. A reader MUST stay away as long as `Retry-After` says, ahead of its own pace, and SHOULD go to
+another Node which holds the same data meanwhile (Section 10, a Node's load). A Node counts only the requests it is
+holding or answering now, which it knows anyway, and nothing about who sent them (Section 2, principle 2).
+
+A reader which asked to wait and was answered at once with nothing was not held, as by a device which holds none, and
+waits at least a couple of seconds before it asks again, so that it does not poll as fast as the network allows; after
+a failure it waits at least five. In the code, `Pace` gives these rules, `Node::changes_held` holds a pull,
+`Node::hold_at_most` sets how many, and `Node::close` answers them all when the host stops.
+
+### 3.7. A household
 
 Bruce's two capture devices and his application each pull from the others. A record from device 1 reaches the
 application and, from the application, device 2; it does not come back. Each Node keeps one Cursor for each Node it
@@ -239,11 +288,12 @@ walk of the current state of what it may see, followed by catching up from where
    has, perhaps with no records, so that a reader served little, one with few SCs or a stranger, cannot make the Node
    read its whole store in one request; the token takes the next page on from there.
 3. **The walk.** The reader is given each Sequence's records a page at a time in sort key order, and stores them as it
-   would replicated records, checking each (perimeters.md Section 4.3), holding aside what it cannot yet verify
-   (Section 3.4). Each Version comes with the IDs of the Versions of its Object which the copying Node dropped as
-   superseded by it (records.md Section 6.2), so that a reader which holds one of them, and never saw the Versions
-   between, knows it is superseded and not a second head; the feed gives them with each Version too. A Sequence is to be walked a Volume at a time, newest Volume
-   first, so that a Node which keeps only recent Volumes stops after them; the walk does not do that yet.
+   would replicated records, checking each (perimeters.md Section 4.3), holding aside what it cannot yet verify (Section
+   3.4). Each Version comes with the IDs of the Versions of its Object which the copying Node dropped as superseded by
+   it (records.md Section 6.2), so that a reader which holds one of them, and never saw the Versions between, knows it
+   is superseded and not a second head; the feed gives them with each Version too. A Sequence is to be walked a Volume
+   at a time, newest Volume first, so that a Node which keeps only recent Volumes stops after them; the walk does not do
+   that yet.
 4. **Catching up.** The reader then sets its Cursor to the watermark and follows the feed from it, which brings what
    changed during the walk, including a record moved into a part of a file the walk had passed.
 
@@ -336,10 +386,19 @@ same Version as the damaged line, which storing puts in its place.
 
 A Node MUST let a Client follow a Sequence, or an SC, from a Cursor, receiving each change once and in the Node's
 order, with the same Cursor and the same pages as a peer, and SHOULD wake a waiting Client when a change arrives rather
-than make it poll: a long poll on a device or a local service, the Lanes of the SCs the Client may read in the cloud. A
+than make it poll: a held pull (Section 3.6) on a computer or a local service, within the few a device can hold, and the
+Lanes of the SCs the Client may read in the cloud. A
 backend MAY also use its own change stream to wake Clients, as DynamoDB Streams feeding a function does, every item
 of one hash key reaching one stream partition in commit order, one invocation at a time, or as Firestore's triggers
 do; that is an optimisation of the same contract, and following by Cursor MUST remain sufficient on every backend.
+
+A Client on the Node's own machine, an application the Node's host runs, follows the Node's store directly
+(`Node::follow`, 31 Dec 2026): a Sequence or an SC, from a Cursor of the Node's own Journal, each call held until
+something it follows arrives, the Node closes, or its wait is up, and woken by the same signal as a held pull. It reads
+only what is new, never the whole Sequence again, and it is not counted among the readers whose requests the Node
+holds, so that none of theirs makes it come back later. A Client starting takes its Cursor from the end of the Journal
+first, then reads what the store holds already, so that nothing which arrives between is missed; one whose Cursor the
+Journal no longer reaches reads the store again in the same way.
 
 Where several instances of one Client follow the same Sequence, for resilience, and the writes they make in response
 must be the only ones, the Owned Sequence's rule that a write names the head as its Predecessor (records.md Section 7)
@@ -385,8 +444,11 @@ For checking against the masters, this document departs from them as follows:
       a Sequence is not yet walked a Volume at a time, newest first. Each request's own cost is bounded (Section 5.2);
       how many a Node serves at once is a Node's load (below).
 - [ ] **Leased Lanes** for an SC written to by thousands of Nodes: designed only when such an SC exists (Appendix A.1).
-- [ ] **Notification**: how a Node learns that a peer has new changes without polling, on the local network and from
-      a cloud store; a hint only (Section 2).
+- [x] **Notification on the local network**: decided (Bruce, 31 Dec 2026): a reader asks a Node to hold its pull
+      until there is something new, as its application's pace says, and the Node holds as many as it has room for,
+      answering the oldest "come back later" to make room (Section 3.6). A pushed hint, such as a UDP multicast for
+      each change, was set aside: it costs something for each record, where a held pull costs nothing when records
+      flow. Still open: how a reader learns of a cloud store's new changes, where a pull cannot be held for long.
 - [ ] **Device schedules**: a way for the Nodes of a household not to do heavy work, compaction and Full Copies, at
       once.
 - [ ] **A Node's load**, to be designed with device schedules (Bruce, 30 Dec 2026). A Node protects itself from too
@@ -394,8 +456,11 @@ For checking against the masters, this document departs from them as follows:
       copy's page at most 4,096 entries and records read (Sections 3.5 and 5.2). To be designed:
       - **Priorities.** Each Node has a clear order of what it does first. A capture Node's capture, polling its
         sources, comes before everything, and serving others after.
-      - **A limit of clients.** A Node talks to at most so many readers at once, and answers the rest "come back
-        later", with when.
+      - **A limit of clients.** A Node talks to at most so many readers at once, and answers the rest "come back later",
+        with when. Built for the feed on a computer (31 Dec 2026, Section 3.6): at most 32 requests under way and 16
+        held, the rest answered `503` with `Retry-After`, counted from what is under way now, so that nothing is kept
+        about readers. Not yet for a Full Copy's pages, whose `503` a reader takes as a failure and retries after five
+        seconds, nor on a device, whose firmware's server has its own limits.
       - **Asking first.** A reader asks before it begins a large operation of many requests, such as a Full Copy, in
         an opening exchange to which the Node may answer "come back later". The Node may also answer it to any request,
         part way through a copy or the feed, but a reader asks politely before it starts. Answered "come back later",
@@ -403,16 +468,27 @@ For checking against the masters, this document departs from them as follows:
         none.
       - **After an outage of the whole network**, every Node starts at once, and little can be done but to do one
         thing at a time, in the order of the priorities.
-      - Still to settle: how a Node counts the readers it is talking to while keeping no state about them (Section 2,
-        principle 2), for instance by counting requests in flight, or by an admission the reader carries in its token
-        which lapses on its own; and how long a copy may pause, told to come back later, before it outlasts the
-        Journal and expires.
+      - Still to settle: whether a Full Copy, a conversation of many requests, needs an admission the reader carries
+        in its token, which lapses on its own, beyond counting the requests under way; and how long a copy may pause,
+        told to come back later, before it outlasts the Journal and expires.
 - [ ] **A Node holding several Domains**: a Node is named by its Principal's ID, and has a Principal in each Domain it
       holds a store for (perimeters.md Section 2.1); whether it keeps one Journal for each Domain, each named by that
       Domain's Principal, or one Journal named by one of them.
 - [ ] **The transport**: the feed's and the Full Copy's HTTP shapes and signed requests are decided (Sections 3.5 and
-      5.2); repair's is to be fixed with the Clients' requests in the Perimeter's API document, as is whether Nodes
-      beyond a household's network use TLS, so that unencrypted SCs are not readable on the wire.
+      5.2); repair's is to be fixed with the Clients' requests in the Perimeter's API document.
+- [ ] **Replicating over the open internet**, a separate topic (Bruce, 31 Dec 2026), not needed while Nodes reach each
+      other directly on a protected network (Section 2, principle 7): reaching a Node behind NAT, whether by a forwarded
+      port, a relay or a Node in the cloud which both reach; how a Node's record says where it is reached from outside;
+      and protecting the transport, so that an unencrypted SC's records are not readable on the wire. How the transport
+      will be protected, when this is taken up, nothing being built towards it yet: by HTTPS, between Nodes able to
+      afford it, a device's TLS costing it about 30 KB of RAM for each connection, which is why the feed is plain HTTP
+      today. Nothing above the connection changes: a request's signature covers its method, target and time, not its
+      scheme, so a signed request means the same over TLS, and a Domain may mix the two, each Node record's address
+      saying `http://` or `https://`. Since a Node has no certificate a public authority vouches for, each Node's
+      certificate is bound to its identity in the Domain, named in its Node record or signed with its Node Key, and a
+      peer accepts only the certificate the Domain's records vouch for; without that check TLS would stop someone
+      listening, but not someone in the middle. A device's own certificate, which its HTTPS API already has, could be
+      bound the same way.
 
 ## Appendix A. Background
 

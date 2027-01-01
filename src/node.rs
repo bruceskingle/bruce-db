@@ -12,10 +12,19 @@
 //!
 //! A Node with no Cursor of a peer, or one told it is too far behind, makes a Full Copy (replication.md Section 5,
 //! [`Node::copy`]), and [`Node::replicate`] does whichever is needed.
+//!
+//! A reader may ask a Node to hold its request until there is something to serve it ([`Node::changes_held`]), as its
+//! [`Pace`] says, and the Node holds as many as it has room for.
+//!
+//! A Client on the Node's own machine follows a Sequence or an SC in its store the same way ([`Node::follow`]).
 
 mod copy;
+mod follow;
+mod hold;
 
 pub use copy::{Copied, CopyAnswer, CopyToken, Part};
+pub use follow::{Followed, Following};
+pub use hold::{COME_BACK_AFTER, DEFAULT_HELD, MAX_WAIT, Pace};
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -55,6 +64,10 @@ pub struct Node<'a> {
     allocator: Mutex<SubBlockAllocator<'a>>,
     /// Held while the Node takes what it pulled, so that two pulls do not hold aside, release and move Cursors at once.
     receiving: Mutex<()>,
+    /// The readers' requests the Node holds until it has something to serve them.
+    holds: hold::Holds,
+    /// Set by [`Node::close`]: the Node takes nothing more from its pulls.
+    closed: AtomicBool,
 }
 
 /// What one pass of a Node's upkeep did.
@@ -97,6 +110,8 @@ pub struct Received {
     pub too_far_behind: bool,
     /// Full Copies begun again, the copying Node having said the one under way had expired.
     pub copies_restarted: usize,
+    /// The peer said to come back after this long, having no room for the request.
+    pub come_back_after: Option<Duration>,
 }
 
 impl Received {
@@ -109,6 +124,12 @@ impl Received {
         self.reported.extend(other.reported);
         self.too_far_behind |= other.too_far_behind;
         self.copies_restarted += other.copies_restarted;
+        self.come_back_after = self.come_back_after.max(other.come_back_after);
+    }
+
+    /// Whether nothing at all was received.
+    pub fn nothing(&self) -> bool {
+        self.stored == 0 && self.held_aside == 0 && self.released == 0 && self.invalid == 0
     }
 }
 
@@ -186,6 +207,8 @@ impl<'a> Node<'a> {
             perimeter: Perimeter::open(storage, node, signer, Box::new(indexes))?,
             allocator: Mutex::new(SubBlockAllocator::open(storage, node, node_sc, signer, sub_blocks)?),
             receiving: Mutex::new(()),
+            holds: hold::Holds::default(),
+            closed: AtomicBool::new(false),
         })
     }
 
@@ -300,8 +323,8 @@ impl<'a> Node<'a> {
         };
         let answered = match &asked {
             Asked::Changes(changes) => self
-                .changes(&reader, changes.generation, changes.after, changes.limit)
-                .and_then(|feed| Response::json(&feed)),
+                .changes_held(&reader, changes)
+                .and_then(|feed| Response::feed(&feed)),
             Asked::Copy(copy) => self
                 .copy_page(&reader, copy.token.as_ref(), copy.limit)
                 .and_then(|page| Response::json(&page)),
@@ -354,15 +377,22 @@ impl<'a> Node<'a> {
             .lock()
             .map_err(|_| anyhow!("The receiving lock was poisoned by a panic"))?;
         let mut received = Received::default();
-        let Feed::Page {
-            generation,
-            changes,
-            last,
-            ..
-        } = feed
-        else {
-            received.too_far_behind = true;
-            return Ok(received);
+        anyhow::ensure!(!self.is_closed(), "The Node is closed, and takes no more records");
+        let (generation, changes, last) = match feed {
+            Feed::Page {
+                generation,
+                changes,
+                last,
+                ..
+            } => (generation, changes, last),
+            Feed::TooFarBehind { .. } => {
+                received.too_far_behind = true;
+                return Ok(received);
+            }
+            Feed::ComeBackLater { seconds } => {
+                received.come_back_after = Some(Duration::from_secs(seconds.into()));
+                return Ok(received);
+            }
         };
         for change in &changes {
             self.take(peer, &change.record, &change.supersedes, &mut received, now)?;
@@ -666,13 +696,14 @@ pub(crate) mod tests {
             number: 0,
         };
         let target = ChangesRequest::after(fixture.ids.domain, &cursor, 10).target();
-        let signed = authorization(&fixture.node, "GET", &target, now).unwrap();
+        let signed = authorization(&fixture.node, "GET", &target, &[], now).unwrap();
         let ask = |method: &str, target: &str, authorization: Option<&str>| {
             node.handle(
                 &Request {
                     method,
                     target,
                     authorization,
+                    body: &[],
                 },
                 now,
             )
@@ -680,7 +711,9 @@ pub(crate) mod tests {
 
         let answer = ask("GET", &target, Some(&signed));
         assert_eq!(answer.status, 200, "{}", String::from_utf8_lossy(&answer.body));
-        let Feed::Page { changes, more, .. } = transport::read_feed(answer.status, &answer.body).unwrap() else {
+        let Feed::Page { changes, more, .. } =
+            transport::read_feed(answer.status, answer.retry_after, &answer.body).unwrap()
+        else {
             panic!("a page")
         };
         assert_eq!(

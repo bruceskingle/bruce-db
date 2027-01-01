@@ -13,6 +13,10 @@ format may still change before 1.0. See [docs/design.md](docs/design.md).
 Its first user is [Bruce's Smart Home](https://github.com/bruceskingle/bruce-smart-home), a desktop app for seeing a
 household's energy, and the capture devices which poll its sources.
 
+The `chat` example, a chat in the terminal between machines on a network, tries bruce-db with a real application; how
+its messages travel between machines, and what happens when some go offline, is in
+[docs/chat-app.md](docs/chat-app.md).
+
 License
 =======
 

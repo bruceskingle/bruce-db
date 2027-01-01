@@ -9,6 +9,7 @@ checked against it.
 | [bruce-id.md]                    | Bruce IDs, in the bruce-id repository: the identifier scheme, its forms, Types and address space. |
 | [records.md](records.md)         | Records and Versions: identifiers, SignedText, sort key, signing time and expiry, Notarisation, Sequences, keys and storage. |
 | [example-chat.md](example-chat.md) | A worked example: a chat message from one Domain to another, with its messages. |
+| [chat-app.md](chat-app.md)       | The `chat` example: how its messages travel between machines, a star today, and a mesh. |
 | [domains.md](domains.md)         | Domains, Principals and Security Contexts: Rules, Permissions, Edges, Policies.  |
 | [perimeters.md](perimeters.md)   | Perimeters and Ingestion: how a record enters a Domain, and what checks it.        |
 | [peering.md](peering.md)         | Peering between Domains: Cards, exported Principals and pools, routes, the Peering SC.         |
